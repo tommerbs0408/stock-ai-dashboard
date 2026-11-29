@@ -1,0 +1,37 @@
+name: Daily S&P 500 & Nasdaq 100 AI Screener
+
+on:
+  schedule:
+    - cron: "45 13 * * 1-5"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  run-screener:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run daily screener
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python screener.py
+
+      - name: Commit and push updated daily_top10.json
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add daily_top10.json
+          git diff --staged --quiet || git commit -m "Update daily Top 10 historical P/E stocks"
+          git push
