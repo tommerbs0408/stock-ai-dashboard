@@ -1,23 +1,25 @@
-import streamlit as st
-import pandas as pd
-import yfinance as yf
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 import json
 import os
-from datetime import datetime
+import subprocess
+import sys
 import google.generativeai as genai
+import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+import streamlit as st
+import yfinance as yf
 
 # 1. הגדרות עמוד בסיסיות
 st.set_page_config(
     page_title="AI Stock Radar",
     page_icon="📈",
     layout="wide",
-    initial_sidebar_state="collapsed"
+    initial_sidebar_state="collapsed",
 )
 
 # 2. עיצוב CSS מתקדם - RTL מלא, מראה Fintech מודרני והתאמה מושלמת למובייל
-st.markdown("""
+st.markdown(
+    """
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;600;700&display=swap');
 
@@ -230,111 +232,147 @@ st.markdown("""
         text-align: right;
     }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 # 3. חיבור למנוע Gemini AI
 api_key = st.secrets.get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY")
 ai_connected = False
 if api_key:
-    try:
-        genai.configure(api_key=api_key)
-        ai_connected = True
-    except Exception:
-        ai_connected = False
+  try:
+    genai.configure(api_key=api_key)
+    ai_connected = True
+  except Exception:
+    ai_connected = False
 
 # 4. טעינת נתוני הסריקה
 DATA_FILE = "scan_results.json"
 
+
 def load_scan_data():
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return None
-    return None
+  if os.path.exists(DATA_FILE):
+    try:
+      with open(DATA_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
+    except Exception:
+      return None
+  return None
+
 
 @st.cache_data(ttl=300)
 def get_live_price(ticker):
-    try:
-        stock = yf.Ticker(ticker)
-        hist = stock.history(period="2d")
-        if not hist.empty:
-            curr = float(hist["Close"].iloc[-1])
-            prev = float(hist["Close"].iloc[0]) if len(hist) > 1 else curr
-            chg = ((curr - prev) / prev) * 100 if prev else 0.0
-            return round(curr, 2), round(chg, 2)
-    except Exception:
-        pass
-    return None, 0.0
+  try:
+    stock = yf.Ticker(ticker)
+    hist = stock.history(period="2d")
+    if not hist.empty:
+      curr = float(hist["Close"].iloc[-1])
+      prev = float(hist["Close"].iloc[0]) if len(hist) > 1 else curr
+      chg = ((curr - prev) / prev) * 100 if prev else 0.0
+      return round(curr, 2), round(chg, 2)
+  except Exception:
+    pass
+  return None, 0.0
+
 
 @st.cache_data(ttl=600)
 def get_stock_chart_data(ticker, period="6mo"):
-    stock = yf.Ticker(ticker)
-    df = stock.history(period=period)
-    if not df.empty:
-        df["MA20"] = df["Close"].rolling(20).mean()
-        df["MA50"] = df["Close"].rolling(50).mean()
-    return df
+  stock = yf.Ticker(ticker)
+  df = stock.history(period=period)
+  if not df.empty:
+    df["MA20"] = df["Close"].rolling(20).mean()
+    df["MA50"] = df["Close"].rolling(50).mean()
+  return df
+
 
 def render_plotly_chart(df, ticker):
-    fig = make_subplots(
-        rows=2, cols=1,
-        shared_xaxes=True,
-        vertical_spacing=0.04,
-        row_heights=[0.75, 0.25]
-    )
-    fig.add_trace(go.Candlestick(
-        x=df.index,
-        open=df["Open"], high=df["High"],
-        low=df["Low"], close=df["Close"],
-        name="מחיר",
-        increasing_line_color="#10B981",
-        decreasing_line_color="#EF4444"
-    ), row=1, col=1)
+  fig = make_subplots(
+      rows=2,
+      cols=1,
+      shared_xaxes=True,
+      vertical_spacing=0.04,
+      row_heights=[0.75, 0.25],
+  )
+  fig.add_trace(
+      go.Candlestick(
+          x=df.index,
+          open=df["Open"],
+          high=df["High"],
+          low=df["Low"],
+          close=df["Close"],
+          name="מחיר",
+          increasing_line_color="#10B981",
+          decreasing_line_color="#EF4444",
+      ),
+      row=1,
+      col=1,
+  )
 
-    if "MA20" in df.columns:
-        fig.add_trace(go.Scatter(
-            x=df.index, y=df["MA20"],
+  if "MA20" in df.columns:
+    fig.add_trace(
+        go.Scatter(
+            x=df.index,
+            y=df["MA20"],
             line=dict(color="#38BDF8", width=1.5),
-            name="ממוצע 20"
-        ), row=1, col=1)
-
-    if "MA50" in df.columns:
-        fig.add_trace(go.Scatter(
-            x=df.index, y=df["MA50"],
-            line=dict(color="#F59E0B", width=1.5),
-            name="ממוצע 50"
-        ), row=1, col=1)
-
-    colors = ["#10B981" if c >= o else "#EF4444" for c, o in zip(df["Close"], df["Open"])]
-    fig.add_trace(go.Bar(
-        x=df.index, y=df["Volume"],
-        marker_color=colors,
-        opacity=0.5,
-        name="מחזור"
-    ), row=2, col=1)
-
-    fig.update_layout(
-        template="plotly_dark",
-        paper_bgcolor="rgba(17, 24, 39, 0.9)",
-        plot_bgcolor="rgba(11, 15, 25, 0.9)",
-        margin=dict(l=10, r=10, t=25, b=10),
-        height=390,
-        xaxis_rangeslider_visible=False,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-        font=dict(family="Rubik, sans-serif", size=11)
+            name="ממוצע 20",
+        ),
+        row=1,
+        col=1,
     )
-    fig.update_xaxes(showgrid=False)
-    fig.update_yaxes(showgrid=True, gridcolor="rgba(255,255,255,0.06)")
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+  if "MA50" in df.columns:
+    fig.add_trace(
+        go.Scatter(
+            x=df.index,
+            y=df["MA50"],
+            line=dict(color="#F59E0B", width=1.5),
+            name="ממוצע 50",
+        ),
+        row=1,
+        col=1,
+    )
+
+  colors = [
+      "#10B981" if c >= o else "#EF4444"
+      for c, o in zip(df["Close"], df["Open"])
+  ]
+  fig.add_trace(
+      go.Bar(
+          x=df.index,
+          y=df["Volume"],
+          marker_color=colors,
+          opacity=0.5,
+          name="מחזור",
+      ),
+      row=2,
+      col=1,
+  )
+
+  fig.update_layout(
+      template="plotly_dark",
+      paper_bgcolor="rgba(17, 24, 39, 0.9)",
+      plot_bgcolor="rgba(11, 15, 25, 0.9)",
+      margin=dict(l=10, r=10, t=25, b=10),
+      height=390,
+      xaxis_rangeslider_visible=False,
+      legend=dict(
+          orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1
+      ),
+      font=dict(family="Rubik, sans-serif", size=11),
+  )
+  fig.update_xaxes(showgrid=False)
+  fig.update_yaxes(showgrid=True, gridcolor="rgba(255,255,255,0.06)")
+  st.plotly_chart(
+      fig, use_container_width=True, config={"displayModeBar": False}
+  )
+
 
 def analyze_with_gemini(ticker, info_summary):
-    if not ai_connected:
-        return "⚠️ מפתח Gemini API לא מוגדר ב-Secrets."
-    try:
-        model = genai.GenerativeModel("gemini-2.5-flash")
-        prompt = f"""
+  if not ai_connected:
+    return "⚠️ מפתח Gemini API לא מוגדר ב-Secrets."
+  try:
+    model = genai.GenerativeModel("gemini-2.5-flash")
+    prompt = f"""
         אתה אנליסט השקעות בכיר בוול סטריט. נתח בקצרה ובצורה חדה בעברית את המניה {ticker} עבור משקיע פרטי.
         נתונים עדכניים: {info_summary}
         החזר 3 נקודות קצרות וברורות עם אימוג'ים:
@@ -342,10 +380,11 @@ def analyze_with_gemini(ticker, info_summary):
         2. ⚠️ **סיכון מרכזי:** מה האיום העיקרי על החברה כרגע?
         3. 🎯 **שורה תחתונה:** טווח יעד/אסטרטגיית כניסה מומלצת.
         """
-        resp = model.generate_content(prompt)
-        return resp.text
-    except Exception as e:
-        return f"שגיאה בניתוח AI: {e}"
+    resp = model.generate_content(prompt)
+    return resp.text
+  except Exception as e:
+    return f"שגיאה בניתוח AI: {e}"
+
 
 # 5. כותרת ראשית מודרנית
 data = load_scan_data()
@@ -353,22 +392,26 @@ last_updated = data.get("last_updated", "לא ידוע") if data else "ממתי�
 scanned_count = data.get("total_scanned", 0) if data else 0
 stocks = data.get("top_stocks", []) if data else []
 
-st.markdown(f"""
+st.markdown(
+    f"""
 <div class="hero-header">
     <div class="hero-title">📈 AI Stock Radar</div>
     <p class="hero-subtitle">
         סורק S&P 500 + Nasdaq 100 בשפל מכפיל היסטורי • עודכן: {last_updated} • נסרקו {scanned_count} מניות
     </p>
 </div>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 # 6. מדדי-על (KPIs) בראש המסך
 if stocks:
-    top_pick = stocks[0]
-    avg_upside = sum(float(s.get("upside_pct", 0)) for s in stocks) / len(stocks)
-    ai_status_txt = "מחובר 🟢" if ai_connected else "מנותק 🔴"
+  top_pick = stocks[0]
+  avg_upside = sum(float(s.get("upside_pct", 0)) for s in stocks) / len(stocks)
+  ai_status_txt = "מחובר 🟢" if ai_connected else "מנותק 🔴"
 
-    st.markdown(f"""
+  st.markdown(
+      f"""
     <div class="kpi-grid">
         <div class="kpi-card">
             <div class="kpi-label">🏆 מניה מובילה</div>
@@ -383,48 +426,57 @@ if stocks:
             <div class="kpi-value" style="font-size: 0.95rem;">{ai_status_txt}</div>
         </div>
     </div>
-    """, unsafe_allow_html=True)
+    """,
+      unsafe_allow_html=True,
+  )
 
 # 7. ניווט מודרני בלשוניות (Tabs) מותאם לאצבע
-tab1, tab2, tab3 = st.tabs(["🏆 דירוג Top 10", "📊 גרף וניתוח עומק", "🔍 בדיקת מניה"])
+tab1, tab2, tab3 = st.tabs(
+    ["🏆 דירוג Top 10", "📊 גרף וניתוח עומק", "🔍 בדיקת מניה"]
+)
 
 with tab1:
-    col_btn1, col_btn2 = st.columns(2)
-    with col_btn1:
-        if st.button("⚡ רענן שערים חיים"):
+  col_btn1, col_btn2 = st.columns(2)
+  with col_btn1:
+    if st.button("⚡ רענן שערים חיים"):
+      st.cache_data.clear()
+      st.rerun()
+  with col_btn2:
+    if st.button("🔄 הרץ סריקה מחדש"):
+      with st.spinner("מריץ סריקת שוק מלאה..."):
+        try:
+          res = subprocess.run(
+              [sys.executable, "screener.py"], capture_output=True, text=True
+          )
+          if res.returncode == 0:
             st.cache_data.clear()
             st.rerun()
-    with col_btn2:
-        if st.button("🔄 הרץ סריקה מחדש"):
-            with st.spinner("מריץ סריקת שוק מלאה..."):
-                try:
-                    import screener
-                    screener.run_screener()
-                    st.cache_data.clear()
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"שגיאה בהרצה: {e}")
+          else:
+            st.error(f"שגיאה בסקריפט: {res.stderr}")
+        except Exception as e:
+          st.error(f"שגיאה בהרצה: {e}")
 
-    st.write("")
+  st.write("")
 
-    if not stocks:
-        st.info("אין עדיין תוצאות סריקה. לחץ על 'הרץ סריקה מחדש' למעלה.")
-    else:
-        for idx, s in enumerate(stocks, start=1):
-            ticker = s.get("ticker", "")
-            name = s.get("name", ticker)
-            live_p, day_chg = get_live_price(ticker)
-            price_display = f"${live_p}" if live_p else f"${s.get('price', 0)}"
-            chg_color = "#10B981" if day_chg >= 0 else "#EF4444"
-            chg_sign = "+" if day_chg >= 0 else ""
+  if not stocks:
+    st.info("אין עדיין תוצאות סריקה. לחץ על 'הרץ סריקה מחדש' למעלה.")
+  else:
+    for idx, s in enumerate(stocks, start=1):
+      ticker = s.get("ticker", "")
+      name = s.get("name", ticker)
+      live_p, day_chg = get_live_price(ticker)
+      price_display = f"${live_p}" if live_p else f"${s.get('price', 0)}"
+      chg_color = "#10B981" if day_chg >= 0 else "#EF4444"
+      chg_sign = "+" if day_chg >= 0 else ""
 
-            curr_pe = s.get("current_pe", "-")
-            hist_pe = s.get("historical_pe", "-")
-            discount = s.get("pe_discount_pct", 0)
-            upside = s.get("upside_pct", 0)
-            ai_note = s.get("ai_summary", "")
+      curr_pe = s.get("current_pe", "-")
+      hist_pe = s.get("historical_pe", "-")
+      discount = s.get("pe_discount_pct", 0)
+      upside = s.get("upside_pct", 0)
+      ai_note = s.get("ai_summary", "")
 
-            st.markdown(f"""
+      st.markdown(
+          f"""
             <div class="stock-card">
                 <div class="stock-card-top">
                     <div>
@@ -455,54 +507,74 @@ with tab1:
                     </div>
                 </div>
             </div>
-            """, unsafe_allow_html=True)
+            """,
+          unsafe_allow_html=True,
+      )
 
-            if ai_note:
-                with st.expander(f"🧠 קרא תובנת AI על {ticker}"):
-                    st.markdown(f'<div class="ai-box">{ai_note}</div>', unsafe_allow_html=True)
+      if ai_note:
+        with st.expander(f"🧠 קרא תובנת AI על {ticker}"):
+          st.markdown(
+              f'<div class="ai-box">{ai_note}</div>', unsafe_allow_html=True
+          )
 
 with tab2:
-    if stocks:
-        tickers_list = [s.get("ticker") for s in stocks]
-        c1, c2 = st.columns([2, 1])
-        with c1:
-            selected_ticker = st.selectbox("בחר מניה מהדירוג:", tickers_list)
-        with c2:
-            period = st.selectbox("טווח זמן:", ["1mo", "3mo", "6mo", "1y", "2y"], index=2)
+  if stocks:
+    tickers_list = [s.get("ticker") for s in stocks]
+    c1, c2 = st.columns([2, 1])
+    with c1:
+      selected_ticker = st.selectbox("בחר מניה מהדירוג:", tickers_list)
+    with c2:
+      period = st.selectbox(
+          "טווח זמן:", ["1mo", "3mo", "6mo", "1y", "2y"], index=2
+      )
 
-        df_chart = get_stock_chart_data(selected_ticker, period)
-        if not df_chart.empty:
-            render_plotly_chart(df_chart, selected_ticker)
+    df_chart = get_stock_chart_data(selected_ticker, period)
+    if not df_chart.empty:
+      render_plotly_chart(df_chart, selected_ticker)
 
-        selected_obj = next((item for item in stocks if item["ticker"] == selected_ticker), {})
-        if selected_obj.get("ai_summary"):
-            st.markdown(f"""
+    selected_obj = next(
+        (item for item in stocks if item["ticker"] == selected_ticker), {}
+    )
+    if selected_obj.get("ai_summary"):
+      st.markdown(
+          f"""
             <div class="ai-box">
                 <strong>🧠 סיכום אנליסט AI עבור {selected_ticker}:</strong><br><br>
                 {selected_obj.get("ai_summary")}
             </div>
-            """, unsafe_allow_html=True)
+            """,
+          unsafe_allow_html=True,
+      )
 
-        if st.button(f"✨ הפק ניתוח AI מעודכן ל-{selected_ticker}"):
-            with st.spinner("מנתח נתונים עם Gemini..."):
-                analysis = analyze_with_gemini(selected_ticker, str(selected_obj))
-                st.markdown(f'<div class="ai-box">{analysis}</div>', unsafe_allow_html=True)
-    else:
-        st.info("הרץ סריקה כדי לצפות בגרפים של המניות המובילות.")
+    if st.button(f"✨ הפק ניתוח AI מעודכן ל-{selected_ticker}"):
+      with st.spinner("מנתח נתונים עם Gemini..."):
+        analysis = analyze_with_gemini(selected_ticker, str(selected_obj))
+        st.markdown(
+            f'<div class="ai-box">{analysis}</div>', unsafe_allow_html=True
+        )
+  else:
+    st.info("הרץ סריקה כדי לצפות בגרפים של המניות המובילות.")
 
 with tab3:
-    st.markdown("##### 🔍 בדיקת כל מניה בוול סטריט בזמן אמת")
-    custom_ticker = st.text_input("הקלד סימול מניה (למשל: NVDA, GOOGL, META, MCD):").strip().upper()
-    custom_period = st.selectbox("טווח גרף:", ["1mo", "3mo", "6mo", "1y", "5y"], index=2, key="custom_p")
+  st.markdown("##### 🔍 בדיקת כל מניה בוול סטריט בזמן אמת")
+  custom_ticker = (
+      st.text_input("הקלד סימול מניה (למשל: NVDA, GOOGL, META, MCD):")
+      .strip()
+      .upper()
+  )
+  custom_period = st.selectbox(
+      "טווח גרף:", ["1mo", "3mo", "6mo", "1y", "5y"], index=2, key="custom_p"
+  )
 
-    if custom_ticker:
-        with st.spinner(f"מושך נתונים חיים עבור {custom_ticker}..."):
-            df_custom = get_stock_chart_data(custom_ticker, custom_period)
-            if df_custom.empty:
-                st.error("לא נמצאו נתונים עבור הסימול הזה. ודא שהסימול באנגלית תקין.")
-            else:
-                live_p, day_chg = get_live_price(custom_ticker)
-                st.markdown(f"""
+  if custom_ticker:
+    with st.spinner(f"מושך נתונים חיים עבור {custom_ticker}..."):
+      df_custom = get_stock_chart_data(custom_ticker, custom_period)
+      if df_custom.empty:
+        st.error("לא נמצאו נתונים עבור הסימול הזה. ודא שהסימול באנגלית תקין.")
+      else:
+        live_p, day_chg = get_live_price(custom_ticker)
+        st.markdown(
+            f"""
                 <div class="stock-card">
                     <div class="stock-card-top">
                         <div>
@@ -515,19 +587,23 @@ with tab3:
                         </div>
                     </div>
                 </div>
-                """, unsafe_allow_html=True)
-                render_plotly_chart(df_custom, custom_ticker)
+                """,
+            unsafe_allow_html=True,
+        )
+        render_plotly_chart(df_custom, custom_ticker)
 
-                if st.button(f"🧠 נתח את {custom_ticker} עם Gemini AI"):
-                    with st.spinner("מבצע ניתוח פונדמנטלי וטכני..."):
-                        info = yf.Ticker(custom_ticker).info
-                        summary = {
-                            "price": live_p,
-                            "trailingPE": info.get("trailingPE"),
-                            "forwardPE": info.get("forwardPE"),
-                            "52wHigh": info.get("fiftyTwoWeekHigh"),
-                            "52wLow": info.get("fiftyTwoWeekLow"),
-                            "sector": info.get("sector")
-                        }
-                        res = analyze_with_gemini(custom_ticker, str(summary))
-                        st.markdown(f'<div class="ai-box">{res}</div>', unsafe_allow_html=True)
+        if st.button(f"🧠 נתח את {custom_ticker} עם Gemini AI"):
+          with st.spinner("מבצע ניתוח פונדמנטלי וטכני..."):
+            info = yf.Ticker(custom_ticker).info
+            summary = {
+                "price": live_p,
+                "trailingPE": info.get("trailingPE"),
+                "forwardPE": info.get("forwardPE"),
+                "52wHigh": info.get("fiftyTwoWeekHigh"),
+                "52wLow": info.get("fiftyTwoWeekLow"),
+                "sector": info.get("sector"),
+            }
+            res = analyze_with_gemini(custom_ticker, str(summary))
+            st.markdown(
+                f'<div class="ai-box">{res}</div>', unsafe_allow_html=True
+            )
