@@ -17,7 +17,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-# 2. עיצוב CSS מתקדם - RTL מלא, מראה Fintech מודרני והתאמה מושלמת למובייל
+# 2. עיצוב CSS מתקדם - RTL מלא, מראה Fintech מודרני והתאמה למובייל
 st.markdown(
     """
 <style>
@@ -352,7 +352,7 @@ def save_watchlist(wl):
   save_json(WATCHLIST_FILE, wl)
 
 
-# 5. סורק שוק מובנה ומהיר (עובד תמיד בלחיצת כפתור)
+# 5. סורק שוק מובנה ומהיר
 def run_built_in_screener():
   results = []
   progress = st.progress(0, text="סורק מניות מובילות מ-S&P 500 ו-Nasdaq 100...")
@@ -370,7 +370,6 @@ def run_built_in_screener():
       name = info.get("shortName") or ticker
 
       if curr_pe and fwd_pe and price and curr_pe > 0 and fwd_pe > 0:
-        # הערכת מכפיל היסטורי ממוצע על בסיס מכפיל נוכחי, עתידי ופער מ-52 שבועות
         high_52 = info.get("fiftyTwoWeekHigh") or price
         hist_pe = round(max(curr_pe, fwd_pe) * (high_52 / price) ** 0.45, 1)
         if hist_pe > curr_pe:
@@ -421,7 +420,6 @@ def compute_technical_indicators(df):
   close = df["Close"]
   curr = float(close.iloc[-1])
 
-  # ממוצעים נעים
   ma20 = float(close.rolling(20).mean().iloc[-1])
   ma50 = (
       float(close.rolling(50).mean().iloc[-1]) if len(df) >= 50 else curr
@@ -430,7 +428,6 @@ def compute_technical_indicators(df):
       float(close.rolling(200).mean().iloc[-1]) if len(df) >= 200 else ma50
   )
 
-  # RSI 14
   delta = close.diff()
   gain = (delta.where(delta > 0, 0)).rolling(14).mean()
   loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
@@ -439,12 +436,10 @@ def compute_technical_indicators(df):
   if np.isnan(rsi):
     rsi = 50.0
 
-  # רצועות בולינגר
   std20 = float(close.rolling(20).std().iloc[-1])
   bb_upper = ma20 + 2 * std20
   bb_lower = ma20 - 2 * std20
 
-  # ציון טכני משוקלל
   score = 0
   if curr > ma20:
     score += 1
@@ -452,10 +447,8 @@ def compute_technical_indicators(df):
     score += 1
   if curr > ma200:
     score += 1
-  if 30 <= rsi <= 65:
+  if 30 <= rsi <= 65 or rsi < 30:
     score += 1
-  elif rsi < 30:
-    score += 1  # מכירת יתר - פוטנציאל ריבאונד
 
   if score >= 4:
     signal = "קנייה חזקה (שורי) 🟢"
@@ -640,7 +633,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# מדדי-על
 top_pick_ticker = stocks[0].get("ticker", "NVDA") if stocks else "NVDA"
 avg_upside = (
     (sum(float(s.get("upside_pct", 0)) for s in stocks) / len(stocks))
@@ -691,7 +683,10 @@ with tab_scan:
 
   st.write("")
   if not stocks:
-    st.info("לחץ על '🔄 הרץ סריקה עכשיו' כדי לסרוק את המניות המובילות ולקבל דירוג מיידי.")
+    st.info(
+        "לחץ על '🔄 הרץ סריקה עכשיו' כדי לסרוק את המניות המובילות ולקבל דירוג"
+        " מיידי."
+    )
   else:
     for idx, s in enumerate(stocks, start=1):
       tkr = s.get("ticker", "")
@@ -734,4 +729,447 @@ with tab_scan:
           st.session_state.selected_deep_ticker = tkr
           st.success(f"נבחרה {tkr}! עבור ללשונית '🔬 ניתוח מניה מלא' למעלה.")
       with b2:
-        if st.button(f"⭐ הוסף למעקב:
+        if st.button(f"⭐ הוסף למעקב: {tkr}", key=f"wl_scan_{tkr}"):
+          wl = get_watchlist()
+          if tkr not in wl:
+            wl.append(tkr)
+            save_watchlist(wl)
+            st.toast(f"{tkr} נוספה לרשימת המעקב!")
+
+# --- לשונית 2: 10 המניות הגדולות בוול סטריט ---
+with tab_mega:
+  st.markdown("##### 👑 10 החברות הגדולות ביותר בוול סטריט (Mega-Cap)")
+  for idx, tkr in enumerate(MEGA_CAP_TICKERS, start=1):
+    try:
+      info, _ = get_full_stock_profile(tkr)
+      price = info.get("currentPrice") or info.get("regularMarketPrice") or 0
+      prev = info.get("previousClose") or price
+      chg = ((price - prev) / prev * 100) if prev else 0
+      chg_color = "#10B981" if chg >= 0 else "#EF4444"
+      mcap = format_large_num(info.get("marketCap"))
+      pe = round(info.get("trailingPE"), 1) if info.get("trailingPE") else "-"
+      fpe = round(info.get("forwardPE"), 1) if info.get("forwardPE") else "-"
+      name = info.get("shortName") or tkr
+
+      st.markdown(
+          f"""
+            <div class="stock-card" style="border-right-color: #818CF8;">
+                <div class="stock-card-top">
+                    <div>
+                        <span class="stock-rank-badge" style="color:#818CF8; border-color:rgba(129,140,248,0.4);">#{idx}</span>
+                        <span class="stock-ticker">{tkr}</span>
+                        <span class="stock-name">{name}</span>
+                    </div>
+                    <div class="stock-price-box">
+                        <div class="stock-price">${price:.2f}</div>
+                        <div style="font-size: 0.78rem; color: {chg_color}; font-weight: 600;">
+                            {chg:+.2f}% היום
+                        </div>
+                    </div>
+                </div>
+                <div class="metrics-grid-3">
+                    <div>
+                        <div class="metric-lbl">שווי שוק</div>
+                        <div class="metric-val">{mcap}</div>
+                    </div>
+                    <div>
+                        <div class="metric-lbl">מכפיל P/E</div>
+                        <div class="metric-val">{pe}</div>
+                    </div>
+                    <div>
+                        <div class="metric-lbl">מכפיל עתידי</div>
+                        <div class="metric-val">{fpe}</div>
+                    </div>
+                </div>
+            </div>
+            """,
+          unsafe_allow_html=True,
+      )
+
+      c_m1, c_m2 = st.columns(2)
+      with c_m1:
+        if st.button(f"🔬 תיק ניתוח מלא: {tkr}", key=f"deep_mega_{tkr}"):
+          st.session_state.selected_deep_ticker = tkr
+          st.success(f"נבחרה {tkr}! עבור ללשונית '🔬 ניתוח מניה מלא' למעלה.")
+      with c_m2:
+        if st.button(f"⭐ הוסף למעקב: {tkr}", key=f"wl_mega_{tkr}"):
+          wl = get_watchlist()
+          if tkr not in wl:
+            wl.append(tkr)
+            save_watchlist(wl)
+            st.toast(f"{tkr} נוספה לרשימת המעקב!")
+    except Exception:
+      continue
+
+# --- לשונית 3: רשימת מעקב אישית ---
+with tab_watch:
+  st.markdown("##### ⭐ המניות במעקב שלי")
+  wl = get_watchlist()
+
+  add_col1, add_col2 = st.columns([3, 1])
+  with add_col1:
+    new_tkr = (
+        st.text_input(
+            "הוסף סימול מניה למעקב (למשל: PLTR, AMD, SOFI, TQQQ):",
+            key="add_wl_input",
+        )
+        .strip()
+        .upper()
+    )
+  with add_col2:
+    st.write("")
+    st.write("")
+    if st.button("➕ הוסף"):
+      if new_tkr and new_tkr not in wl:
+        wl.append(new_tkr)
+        save_watchlist(wl)
+        st.rerun()
+
+  if not wl:
+    st.info("רשימת המעקב ריקה. הוסף סימול מניה למעלה.")
+  else:
+    for tkr in wl:
+      try:
+        info, _ = get_full_stock_profile(tkr)
+        price = info.get("currentPrice") or info.get("regularMarketPrice") or 0
+        prev = info.get("previousClose") or price
+        chg = ((price - prev) / prev * 100) if prev else 0
+        chg_color = "#10B981" if chg >= 0 else "#EF4444"
+        target = info.get("targetMeanPrice")
+        upside = (
+            round(((target - price) / price) * 100, 1)
+            if target and price
+            else 0
+        )
+        pe = round(info.get("trailingPE"), 1) if info.get("trailingPE") else "-"
+        rec = (info.get("recommendationKey") or "-").upper().replace("_", " ")
+
+        st.markdown(
+            f"""
+                <div class="stock-card" style="border-right-color: #10B981;">
+                    <div class="stock-card-top">
+                        <div>
+                            <span class="stock-ticker">{tkr}</span>
+                            <span class="stock-name">{info.get('shortName') or tkr}</span>
+                        </div>
+                        <div class="stock-price-box">
+                            <div class="stock-price">${price:.2f}</div>
+                            <div style="font-size: 0.78rem; color: {chg_color}; font-weight: 600;">
+                                {chg:+.2f}% היום
+                            </div>
+                        </div>
+                    </div>
+                    <div class="metrics-grid-3">
+                        <div>
+                            <div class="metric-lbl">מכפיל P/E</div>
+                            <div class="metric-val">{pe}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">המלצת אנליסטים</div>
+                            <div class="metric-val" style="color:#38BDF8;">{rec}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">יעד אנליסטים</div>
+                            <div class="metric-val" style="color:#10B981;">{upside:+.1f}%</div>
+                        </div>
+                    </div>
+                </div>
+                """,
+            unsafe_allow_html=True,
+        )
+
+        w1, w2 = st.columns(2)
+        with w1:
+          if st.button(f"🔬 פתח תיק מלא: {tkr}", key=f"deep_wl_{tkr}"):
+            st.session_state.selected_deep_ticker = tkr
+            st.success(f"נבחרה {tkr}! עבור ללשונית '🔬 ניתוח מניה מלא' למעלה.")
+        with w2:
+          if st.button("🗑️ הסר מהמעקב", key=f"del_wl_{tkr}"):
+            wl.remove(tkr)
+            save_watchlist(wl)
+            st.rerun()
+      except Exception:
+        st.warning(f"לא ניתן למשוך נתונים עבור {tkr}")
+
+# --- לשונית 4: תיק מניה מלא ---
+with tab_deep:
+  all_known = list(
+      dict.fromkeys(
+          [st.session_state.selected_deep_ticker]
+          + get_watchlist()
+          + MEGA_CAP_TICKERS
+          + [s.get("ticker") for s in stocks]
+      )
+  )
+
+  sel_col1, sel_col2 = st.columns([2, 1])
+  with sel_col1:
+    chosen = st.selectbox(
+        "בחר מניה מהרשימות:",
+        all_known,
+        index=0,
+    )
+  with sel_col2:
+    manual = (
+        st.text_input("או הקלד סימול חופשי:", placeholder="למשל: AMZN")
+        .strip()
+        .upper()
+    )
+
+  active_ticker = manual if manual else chosen
+  st.session_state.selected_deep_ticker = active_ticker
+
+  if active_ticker:
+    with st.spinner(f"טוען תיק נתונים מלא עבור {active_ticker}..."):
+      info, hist_1y = get_full_stock_profile(active_ticker)
+      if hist_1y.empty:
+        st.error("לא נמצאו נתונים לסימול זה. בדוק שהסימול תקין.")
+      else:
+        tech = compute_technical_indicators(hist_1y)
+        price = (
+            info.get("currentPrice")
+            or info.get("regularMarketPrice")
+            or tech.get("price", 0)
+        )
+        prev = info.get("previousClose") or price
+        chg = ((price - prev) / prev * 100) if prev else 0
+        chg_color = "#10B981" if chg >= 0 else "#EF4444"
+
+        low_52 = info.get("fiftyTwoWeekLow") or price
+        high_52 = info.get("fiftyTwoWeekHigh") or price
+        pos_52 = (
+            min(100, max(0, ((price - low_52) / (high_52 - low_52)) * 100))
+            if high_52 > low_52
+            else 50
+        )
+
+        st.markdown(
+            f"""
+                <div class="stock-card">
+                    <div class="stock-card-top">
+                        <div>
+                            <span class="stock-ticker" style="font-size:1.45rem;">{active_ticker}</span>
+                            <span class="stock-name">{info.get('longName') or info.get('shortName') or active_ticker}</span>
+                            <span class="stock-name" style="color:#38BDF8;">{info.get('sector', '')} • {info.get('industry', '')}</span>
+                        </div>
+                        <div class="stock-price-box">
+                            <div class="stock-price" style="font-size:1.5rem;">${price:.2f}</div>
+                            <div style="font-size: 0.88rem; color: {chg_color}; font-weight: 700;">
+                                {chg:+.2f}% היום
+                            </div>
+                        </div>
+                    </div>
+                    <div style="margin-top:12px;">
+                        <div style="display:flex; justify-content:space-between; font-size:0.75rem; color:#94A3B8;">
+                            <span>שפל 52 שבועות: ${low_52:.2f}</span>
+                            <span>שיא 52 שבועות: ${high_52:.2f}</span>
+                        </div>
+                        <div class="range-bar-bg">
+                            <div class="range-bar-fill" style="width:{pos_52:.1f}%;"></div>
+                        </div>
+                    </div>
+                </div>
+                """,
+            unsafe_allow_html=True,
+        )
+
+        chart_period = st.selectbox(
+            "טווח גרף:", ["1mo", "3mo", "6mo", "1y"], index=2, key="deep_p"
+        )
+        df_p = (
+            hist_1y
+            if chart_period == "1y"
+            else yf.Ticker(active_ticker).history(period=chart_period)
+        )
+        render_advanced_chart(df_p, active_ticker)
+
+        st.markdown("##### 📐 ניתוח טכני ומומנטום")
+        badge_cls = (
+            "tech-badge-bull" if tech.get("is_bull") else "tech-badge-bear"
+        )
+        rsi_val = tech.get("rsi", 50)
+        rsi_note = (
+            "מכירת יתר (זול טכנית)"
+            if rsi_val < 30
+            else ("קניית יתר (מתוח)" if rsi_val > 70 else "אזור מאוזן")
+        )
+
+        st.markdown(
+            f"""
+                <div class="stock-card" style="border-right-color:#F59E0B;">
+                    <div>אות טכני משוקלל: <span class="{badge_cls}">{tech.get('signal', '-')}</span></div>
+                    <div class="metrics-grid-3">
+                        <div>
+                            <div class="metric-lbl">RSI (14)</div>
+                            <div class="metric-val">{rsi_val}</div>
+                            <div class="metric-lbl">{rsi_note}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">ממוצע נע 50</div>
+                            <div class="metric-val">${tech.get('ma50', '-')}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">ממוצע נע 200</div>
+                            <div class="metric-val">${tech.get('ma200', '-')}</div>
+                        </div>
+                    </div>
+                    <div class="metrics-grid-2">
+                        <div>
+                            <div class="metric-lbl">רצועת בולינגר תחתונה</div>
+                            <div class="metric-val">${tech.get('bb_lower', '-')}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">רצועת בולינגר עליונה</div>
+                            <div class="metric-val">${tech.get('bb_upper', '-')}</div>
+                        </div>
+                    </div>
+                </div>
+                """,
+            unsafe_allow_html=True,
+        )
+
+        st.markdown("##### 🎯 המלצות ומחירי יעד של אנליסטים")
+        rec_key = (
+            (info.get("recommendationKey") or "N/A").upper().replace("_", " ")
+        )
+        num_analysts = info.get("numberOfAnalystOpinions") or 0
+        t_mean = info.get("targetMeanPrice")
+        t_high = info.get("targetHighPrice")
+        t_low = info.get("targetLowPrice")
+        upside_mean = (
+            round(((t_mean - price) / price) * 100, 1)
+            if t_mean and price
+            else 0
+        )
+
+        st.markdown(
+            f"""
+                <div class="stock-card" style="border-right-color:#10B981;">
+                    <div class="metrics-grid-3">
+                        <div>
+                            <div class="metric-lbl">קונצנזוס ({num_analysts} אנליסטים)</div>
+                            <div class="metric-val" style="color:#38BDF8;">{rec_key}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">מחיר יעד ממוצע</div>
+                            <div class="metric-val">${t_mean if t_mean else '-'}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">אפסייד ליעד</div>
+                            <div class="metric-val" style="color:#10B981;">{upside_mean:+.1f}%</div>
+                        </div>
+                    </div>
+                    <div class="metrics-grid-2">
+                        <div>
+                            <div class="metric-lbl">יעד שמרני (נמוך)</div>
+                            <div class="metric-val">${t_low if t_low else '-'}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">יעד אופטימי (גבוה)</div>
+                            <div class="metric-val">${t_high if t_high else '-'}</div>
+                        </div>
+                    </div>
+                </div>
+                """,
+            unsafe_allow_html=True,
+        )
+
+        st.markdown("##### 📊 מכפילים, שווי ונתונים פיננסיים")
+        pe_t = round(info.get("trailingPE"), 2) if info.get("trailingPE") else "-"
+        pe_f = round(info.get("forwardPE"), 2) if info.get("forwardPE") else "-"
+        peg = round(info.get("pegRatio"), 2) if info.get("pegRatio") else "-"
+        ps = (
+            round(info.get("priceToSalesTrailing12Months"), 2)
+            if info.get("priceToSalesTrailing12Months")
+            else "-"
+        )
+        pb = round(info.get("priceToBook"), 2) if info.get("priceToBook") else "-"
+        div_y = (
+            f"{info.get('dividendYield')*100:.2f}%"
+            if info.get("dividendYield")
+            else "0%"
+        )
+        margins = (
+            f"{info.get('profitMargins')*100:.1f}%"
+            if info.get("profitMargins")
+            else "-"
+        )
+        rev_g = (
+            f"{info.get('revenueGrowth')*100:.1f}%"
+            if info.get("revenueGrowth")
+            else "-"
+        )
+        roe = (
+            f"{info.get('returnOnEquity')*100:.1f}%"
+            if info.get("returnOnEquity")
+            else "-"
+        )
+
+        st.markdown(
+            f"""
+                <div class="stock-card" style="border-right-color:#818CF8;">
+                    <div class="metrics-grid-3">
+                        <div>
+                            <div class="metric-lbl">P/E נוכחי</div>
+                            <div class="metric-val">{pe_t}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">Forward P/E</div>
+                            <div class="metric-val">{pe_f}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">מכפיל PEG</div>
+                            <div class="metric-val">{peg}</div>
+                        </div>
+                    </div>
+                    <div class="metrics-grid-3">
+                        <div>
+                            <div class="metric-lbl">מכפיל מכירות (P/S)</div>
+                            <div class="metric-val">{ps}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">מכפיל הון (P/B)</div>
+                            <div class="metric-val">{pb}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">שווי שוק</div>
+                            <div class="metric-val">{format_large_num(info.get('marketCap'))}</div>
+                        </div>
+                    </div>
+                    <div class="metrics-grid-3">
+                        <div>
+                            <div class="metric-lbl">צמיחת הכנסות</div>
+                            <div class="metric-val" style="color:#10B981;">{rev_g}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">שולי רווח נקי</div>
+                            <div class="metric-val">{margins}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">דיבידנד / ROE</div>
+                            <div class="metric-val">{div_y} / {roe}</div>
+                        </div>
+                    </div>
+                </div>
+                """,
+            unsafe_allow_html=True,
+        )
+
+        if st.button(f"🧠 הפק דוח אנליסט AI מלא עבור {active_ticker}"):
+          with st.spinner("Gemini מנתח את כל הנתונים הפונדמנטליים והטכניים..."):
+            ctx = {
+                "price": price,
+                "trailingPE": pe_t,
+                "forwardPE": pe_f,
+                "PEG": peg,
+                "revenueGrowth": rev_g,
+                "profitMargins": margins,
+                "analystRecommendation": rec_key,
+                "targetMeanPrice": t_mean,
+                "upsidePct": upside_mean,
+                "technical": tech,
+            }
+            ai_report = analyze_with_gemini(active_ticker, ctx)
+            st.markdown(
+                f'<div class="ai-box">{ai_report}</div>', unsafe_allow_html=True
+            )
