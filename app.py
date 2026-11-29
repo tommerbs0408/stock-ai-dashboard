@@ -13,7 +13,7 @@ import yfinance as yf
 
 # 1. הגדרות עמוד
 st.set_page_config(
-    page_title="AI Stock Terminal",
+    page_title="קיימא השקעות וניתוחים",
     page_icon="📈",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -556,6 +556,18 @@ def compute_technical_indicators(df):
     ma50 = float(close.rolling(50).mean().iloc[-1]) if len(df) >= 50 else curr
     ma200 = float(close.rolling(200).mean().iloc[-1]) if len(df) >= 200 else ma50
 
+    ema12 = close.ewm(span=12, adjust=False).mean()
+    ema26 = close.ewm(span=26, adjust=False).mean()
+    macd_line = ema12 - ema26
+    signal_line = macd_line.ewm(span=9, adjust=False).mean()
+    macd_val = float(macd_line.iloc[-1])
+    macd_sig = float(signal_line.iloc[-1])
+    macd_hist = round(macd_val - macd_sig, 2)
+
+    recent_win = df.tail(30)
+    support_lvl = round(float(recent_win["Low"].min()), 2) if "Low" in recent_win.columns else round(curr * 0.93, 2)
+    resistance_lvl = round(float(recent_win["High"].max()), 2) if "High" in recent_win.columns else round(curr * 1.07, 2)
+
     delta = close.diff()
     gain = (delta.where(delta > 0, 0)).rolling(14).mean()
     loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
@@ -574,6 +586,8 @@ def compute_technical_indicators(df):
     if curr > ma50:
         score += 1
     if curr > ma200:
+        score += 1
+    if macd_val >= macd_sig:
         score += 1
     if 30 <= rsi <= 65 or rsi < 30:
         score += 1
@@ -597,12 +611,16 @@ def compute_technical_indicators(df):
         "ma50": round(ma50, 2),
         "ma200": round(ma200, 2),
         "rsi": round(rsi, 1),
+        "macd": round(macd_val, 2),
+        "macd_signal": round(macd_sig, 2),
+        "macd_hist": macd_hist,
+        "support": support_lvl,
+        "resistance": resistance_lvl,
         "bb_upper": round(bb_upper, 2),
         "bb_lower": round(bb_lower, 2),
         "signal": signal,
         "is_bull": is_bull,
     }
-
 
 def render_advanced_chart(df, ticker):
     df = df.copy()
@@ -681,26 +699,66 @@ def format_large_num(num):
     return f"${val:,.0f}"
 
 
-def analyze_with_gemini(ticker, context_dict):
+def analyze_with_gemini(ticker, context_dict, angle="סקירה מהירה למשקיע"):
     if not ai_connected:
         return "⚠️ מפתח Gemini API לא מוגדר ב-Secrets."
     try:
         model = genai.GenerativeModel("gemini-2.5-flash")
-        prompt = f"""
-        אתה מנהל השקעות בכיר בוול סטריט. בצע ניתוח עומק חד, תכליתי וברור בעברית למניית {ticker} עבור משקיע פרטי.
-        נתונים חיים וטכניים (כולל נתונים מחושבים מנתוני החברה): {json.dumps(context_dict, ensure_ascii=False)}
+        angle_instructions = {
+            "סקירה מהירה למשקיע": "כתוב 4 סעיפים חדים: 1. 💎 תמחור ומכפילים 2. 📈 מומנטום טכני (RSI/MACD) 3. 🎯 יעדים וקטליזטורים 4. ✅ שורה תחתונה ואסטרטגיה.",
+            "ניתוח שמרני וסיכונים": "התמקד בסיכונים, תרחיש דובי, מכפילים, תמיכות טכניות והגנה על ההון ב-4 סעיפים ברורים.",
+            "השוואה למתחרים בענף": "נתח את מיקום המניה מול מתחרות בענף במונחי מכפיל, צמיחה, רווחיות ויתרון תחרותי ב-4 סעיפים.",
+        }.get(angle, "כתוב 4 סעיפים קצרים וברורים עם אימוג'ים.")
 
-        כתוב 4 סעיפים קצרים עם אימוג'ים:
-        1. 💎 **תמחור ומכפילים:** האם המניה זולה או יקרה ביחס לצמיחה ולשוק?
-        2. 📈 **תמונת מצב טכנית:** מה אומרים ה-RSI והממוצעים הנעים על המומנטום?
-        3. 🎯 **קונצנזוס אנליסטים וקטליזטורים:** מה צפוי להניע את המניה קדימה ומה הסיכון המרכזי?
-        4. ✅ **שורה תחתונה ואסטרטגיה:** האם מתאים לאיסוף עכשיו או להמתין לתיקון?
+        prompt = f"""
+        אתה מנהל השקעות בכיר בוול סטריט עבור מערכת 'קיימא השקעות וניתוחים'.
+        בצע ניתוח עומק בעברית למניית {ticker} בזווית: **{angle}**.
+        הנחיות: {angle_instructions}
+        נתונים חיים ומחושבים: {json.dumps(context_dict, ensure_ascii=False)}
         """
         resp = model.generate_content(prompt)
         return resp.text
     except Exception as e:
         return f"שגיאה בניתוח AI: {e}"
 
+
+from concurrent.futures import ThreadPoolExecutor
+
+HOT_HISTORY_FILE = "hot_alerts_history.json"
+
+if "ai_angle" not in st.session_state:
+    st.session_state.ai_angle = "סקירה מהירה למשקיע"
+if "last_ai_report" not in st.session_state:
+    st.session_state.last_ai_report = ""
+if "last_ai_ticker" not in st.session_state:
+    st.session_state.last_ai_ticker = ""
+
+
+def _record_hot_history(hot_list):
+    hist_log = load_json(HOT_HISTORY_FILE, [])
+    if not isinstance(hist_log, list):
+        hist_log = []
+    today_str = _get_today_str()
+    existing_keys = {(item.get("date"), item.get("ticker")) for item in hist_log}
+    changed = False
+    for h in hot_list:
+        key = (today_str, h.get("ticker"))
+        if key not in existing_keys:
+            hist_log.insert(0, {
+                "date": today_str,
+                "ticker": h.get("ticker"),
+                "name": h.get("name"),
+                "alert_price": float(h.get("price", 0.0)),
+                "pe_curr": float(h.get("pe_curr", 0.0)),
+                "pe_6m_avg": float(h.get("pe_6m_avg", 0.0)),
+                "pe_drop_pct": float(h.get("pe_drop_pct", 0.0)),
+                "upside_pct": float(h.get("upside_pct", 0.0)),
+            })
+            existing_keys.add(key)
+            changed = True
+    if changed:
+        save_json(HOT_HISTORY_FILE, hist_log[:60])
+    return hist_log[:60]
 
 # 6. סורק מכפילים נמוכים אונליין ומחושב (תמיד מחזיר רשימה מלאה עם כל השדות מאוכלסים)
 @st.cache_data(ttl=300, show_spinner=False)
@@ -926,23 +984,24 @@ def render_hot_stock_popup(hot_stocks):
         """
         <style>
         .hot-popup-box {
-            background: linear-gradient(145deg, #17152B 0%, #1F1B3A 55%, #11242B 100%);
-            border: 2px solid #F59E0B;
-            border-radius: 18px;
-            padding: 16px 18px;
-            margin-bottom: 16px;
-            box-shadow: 0 14px 32px rgba(245, 158, 11, 0.22);
+            background: linear-gradient(145deg, #17152B 0%, #1D1A36 60%, #102027 100%);
+            border: 1.5px solid #F59E0B;
+            border-radius: 15px;
+            padding: 11px 13px;
+            margin-top: 6px;
+            margin-bottom: 14px;
+            box-shadow: 0 8px 22px rgba(245, 158, 11, 0.18);
         }
         .hot-popup-header {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            border-bottom: 1px solid rgba(245, 158, 11, 0.28);
-            padding-bottom: 10px;
-            margin-bottom: 12px;
+            border-bottom: 1px solid rgba(245, 158, 11, 0.25);
+            padding-bottom: 7px;
+            margin-bottom: 9px;
         }
         .hot-popup-title {
-            font-size: 1.18rem;
+            font-size: 1.0rem;
             font-weight: 700;
             color: #FBBF24;
             margin: 0;
@@ -951,30 +1010,57 @@ def render_hot_stock_popup(hot_stocks):
             background: rgba(245, 158, 11, 0.16);
             color: #FDE68A;
             border: 1px solid rgba(245, 158, 11, 0.45);
-            font-size: 0.74rem;
+            font-size: 0.7rem;
             font-weight: 600;
-            padding: 3px 10px;
+            padding: 2px 8px;
             border-radius: 999px;
         }
         .hot-item-card {
-            background: rgba(11, 15, 25, 0.78);
-            border: 1px solid rgba(148, 163, 184, 0.2);
-            border-right: 4px solid #F59E0B;
-            border-radius: 14px;
-            padding: 13px;
-            margin-bottom: 10px;
+            background: rgba(11, 15, 25, 0.82);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            border-right: 3.5px solid #F59E0B;
+            border-radius: 12px;
+            padding: 10px 11px;
+            margin-bottom: 8px;
+        }
+        .hot-item-card:last-child {
+            margin-bottom: 0;
+        }
+        .hot-compact-metrics {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+            background: rgba(17, 24, 39, 0.75);
+            border-radius: 9px;
+            padding: 7px 8px;
+            margin-top: 7px;
+            text-align: center;
         }
         .hot-reason-list {
-            margin: 8px 0 0 0;
-            padding-right: 18px;
+            margin: 7px 0 0 0;
+            padding-right: 16px;
             color: #E2E8F0;
-            font-size: 0.85rem;
-            line-height: 1.55;
+            font-size: 0.8rem;
+            line-height: 1.45;
+        }
+        .hot-reason-list li {
+            margin-bottom: 2px;
         }
         </style>
         """,
         unsafe_allow_html=True,
     )
+
+    # שורת בקרה עליונה ובולטת מעל החלון הקופץ: סגירת החלון ופתיחת המניה החמה לניתוח מלא
+    top_c1, top_c2 = st.columns([1.15, 1])
+    with top_c1:
+        if st.button("✖️ סגור חלון מניה חמה", key="close_hot_popup_top"):
+            st.session_state.hot_modal_open = False
+            st.rerun()
+    with top_c2:
+        if st.button(f"🔬 פתח {active_hot[0]['ticker']} לניתוח מלא", key="open_top_hot_deep_top"):
+            st.session_state.selected_deep_ticker = active_hot[0]["ticker"]
+            st.success(f"נבחרה {active_hot[0]['ticker']} לניתוח מלא בלשונית '🔬 ניתוח מניה מלא'.")
 
     items_html = ""
     for h in active_hot:
@@ -983,26 +1069,26 @@ def render_hot_stock_popup(hot_stocks):
         <div class="hot-item-card">
             <div class="stock-card-top">
                 <div>
-                    <span class="stock-ticker">🔥 {h['ticker']}</span>
-                    <span class="stock-name" style="display:inline; margin-right:6px;">{h['name']}</span>
+                    <span class="stock-ticker" style="font-size:1.05rem;">🔥 {h['ticker']}</span>
+                    <span class="stock-name" style="display:inline; margin-right:5px; font-size:0.76rem;">{h['name']}</span>
                 </div>
                 <div class="stock-price-box">
-                    <div class="stock-price">${h['price']:.2f}</div>
-                    <div class="upside-pill">הנחת P/E חצי שנה: -{h['pe_drop_pct']:.1f}%</div>
+                    <div class="stock-price" style="font-size:1.02rem;">${h['price']:.2f}</div>
+                    <div class="upside-pill" style="font-size:0.69rem; padding:1px 6px;">הנחת P/E חצי שנה: -{h['pe_drop_pct']:.1f}%</div>
                 </div>
             </div>
-            <div class="metrics-grid-3">
+            <div class="hot-compact-metrics">
                 <div>
-                    <div class="metric-lbl">P/E נוכחי / ממוצע 6 ח׳</div>
-                    <div class="metric-val" style="color:#34D399;">{h['pe_curr']:.1f} / {h['pe_6m_avg']:.1f}</div>
+                    <div class="metric-lbl" style="font-size:0.65rem;">P/E נוכחי / 6 ח׳</div>
+                    <div class="metric-val" style="font-size:0.82rem; color:#34D399;">{h['pe_curr']:.1f} / {h['pe_6m_avg']:.1f}</div>
                 </div>
                 <div>
-                    <div class="metric-lbl">רווח נקי / ROE</div>
-                    <div class="metric-val">{h['margin_pct']:.1f}% / {h['roe_pct']:.1f}%</div>
+                    <div class="metric-lbl" style="font-size:0.65rem;">רווח / ROE</div>
+                    <div class="metric-val" style="font-size:0.82rem;">{h['margin_pct']:.1f}% / {h['roe_pct']:.1f}%</div>
                 </div>
                 <div>
-                    <div class="metric-lbl">תזרים חופשי / אפסייד</div>
-                    <div class="metric-val" style="color:#38BDF8;">{h['fcf_fmt']} (+{h['upside_pct']:.1f}%)</div>
+                    <div class="metric-lbl" style="font-size:0.65rem;">תזרים / אפסייד</div>
+                    <div class="metric-val" style="font-size:0.82rem; color:#38BDF8;">{h['fcf_fmt']} (+{h['upside_pct']:.1f}%)</div>
                 </div>
             </div>
             <ul class="hot-reason-list">{reasons_li}</ul>
@@ -1013,24 +1099,14 @@ def render_hot_stock_popup(hot_stocks):
         f"""
         <div class="hot-popup-box">
             <div class="hot-popup-header">
-                <h4 class="hot-popup-title">🚨 התראת מניות חמות להשקעה (חלון קופץ)</h4>
-                <span class="hot-cap-pill">הוצגו {len(active_hot)} מתוך מקסימום {MAX_HOT_ALERTS_PER_DAY} ליום</span>
+                <h4 class="hot-popup-title">🔥 מניה חמה להשקעה — למה הוקפצה?</h4>
+                <span class="hot-cap-pill">{len(active_hot)}/{MAX_HOT_ALERTS_PER_DAY} ליום</span>
             </div>
             {items_html}
         </div>
         """,
         unsafe_allow_html=True,
     )
-
-    ctrl1, ctrl2 = st.columns(2)
-    with ctrl1:
-        if st.button("🔬 פתח את המניה החמה הראשונה לניתוח מלא", key="open_top_hot_deep"):
-            st.session_state.selected_deep_ticker = active_hot[0]["ticker"]
-            st.success(f"נבחרה {active_hot[0]['ticker']} לניתוח מלא בלשונית '🔬 ניתוח מניה מלא'.")
-    with ctrl2:
-        if st.button("✖️ סגור חלון התראה", key="close_hot_popup"):
-            st.session_state.hot_modal_open = False
-            st.rerun()
 
 # 7. כותרת ראשית וטעינת רשימת מכפילים נמוכים אונליין מיד בכניסה
 if st.session_state.live_scan_cache is None:
@@ -1053,7 +1129,7 @@ stocks = data.get("top_stocks", [])
 st.markdown(
     f"""
 <div class="hero-header">
-    <div class="hero-title">📈 AI Stock Terminal</div>
+    <div class="hero-title">📈 קיימא השקעות וניתוחים</div>
     <p class="hero-subtitle">
         נתונים אונליין ומחושבים בזמן אמת • עודכן: {last_updated} • נסרקו {scanned_count} מניות
     </p>
@@ -1092,15 +1168,21 @@ st.markdown(
 )
 
 hot_stocks_today = evaluate_hot_stocks(tuple(SCAN_UNIVERSE))
+hot_history_log = _record_hot_history(hot_stocks_today)
+if hot_stocks_today and not st.session_state.hot_modal_open:
+    if st.button(f"🔥 פתח חלון מניה חמה ({len(hot_stocks_today)} התראות היום)", key="reopen_hot_popup_btn"):
+        st.session_state.hot_modal_open = True
+        st.rerun()
 render_hot_stock_popup(hot_stocks_today)
 
 
 # 8. ארבע לשוניות ניווט
-tab_scan, tab_mega, tab_watch, tab_deep = st.tabs([
+tab_scan, tab_mega, tab_watch, tab_deep, tab_pro = st.tabs([
     "💎 מכפילים נמוכים",
     "👑 10 הגדולות",
     "⭐ במעקב שלי",
     "🔬 ניתוח מניה מלא",
+    "⚖️ השוואה והיסטוריה",
 ])
 
 # --- לשונית 1: מניות עם המכפילים הנמוכים ביותר ---
@@ -1418,6 +1500,20 @@ with tab_deep:
                             <div class="metric-val">${float(tech.get('ma200', price)):.2f}</div>
                         </div>
                     </div>
+                    <div class="metrics-grid-3">
+                        <div>
+                            <div class="metric-lbl">MACD / היסטוגרמה</div>
+                            <div class="metric-val">{float(tech.get('macd', 0.0)):.2f} ({float(tech.get('macd_hist', 0.0)):+.2f})</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">תמיכה קרובה (30 י׳)</div>
+                            <div class="metric-val" style="color:#10B981;">${float(tech.get('support', price * 0.93)):.2f}</div>
+                        </div>
+                        <div>
+                            <div class="metric-lbl">התנגדות קרובה (30 י׳)</div>
+                            <div class="metric-val" style="color:#F87171;">${float(tech.get('resistance', price * 1.07)):.2f}</div>
+                        </div>
+                    </div>
                     <div class="metrics-grid-2">
                         <div>
                             <div class="metric-lbl">רצועת בולינגר תחתונה</div>
@@ -1534,7 +1630,12 @@ with tab_deep:
                 unsafe_allow_html=True,
             )
 
-            if st.button(f"🧠 הפק דוח אנליסט AI מלא עבור {active_ticker}"):
+            st.session_state.ai_angle = st.selectbox(
+                "בחר זווית ניתוח AI:",
+                ["סקירה מהירה למשקיע", "ניתוח שמרני וסיכונים", "השוואה למתחרים בענף"],
+                key="ai_angle_sel",
+            )
+            if st.button(f"🧠 הפק דוח אנליסט AI ({st.session_state.ai_angle}) עבור {active_ticker}"):
                 with st.spinner("Gemini מנתח את כל הנתונים הפונדמנטליים והטכניים..."):
                     ctx = {
                         "price": price,
@@ -1555,5 +1656,71 @@ with tab_deep:
                         "upsidePct": upside_mean,
                         "technical": tech,
                     }
-                    ai_report = analyze_with_gemini(active_ticker, ctx)
-                    st.markdown(f'<div class="ai-box">{ai_report}</div>', unsafe_allow_html=True)
+                    ai_report = analyze_with_gemini(active_ticker, ctx, st.session_state.ai_angle)
+                    st.session_state.last_ai_report = ai_report
+                    st.session_state.last_ai_ticker = active_ticker
+
+            if st.session_state.last_ai_report and st.session_state.last_ai_ticker == active_ticker:
+                st.markdown(f'<div class="ai-box">{st.session_state.last_ai_report}</div>', unsafe_allow_html=True)
+                share_summary = (
+                    f"קיימא השקעות וניתוחים | {active_ticker} (${price:.2f})\n"
+                    f"P/E: {pe_t} | Forward P/E: {pe_f} | אפסייד יעד: {upside_mean:+.1f}%\n"
+                    f"אות טכני: {tech.get('signal', '')} (RSI {rsi_val:.1f})"
+                )
+                st.text_area("📋 תקציר מוכן להעתקה ושיתוף (וואטסאפ / מייל):", value=share_summary, height=90, key="share_box_area")
+
+
+# --- לשונית 5: השוואת מניות והיסטוריית מניות חמות ---
+with tab_pro:
+    st.markdown("##### ⚖️ השוואה מהירה בין 3 מניות")
+    cmp_pool = list(dict.fromkeys(MEGA_CAP_TICKERS + get_watchlist() + [s.get("ticker") for s in stocks]))
+    c_s1, c_s2, c_s3 = st.columns(3)
+    with c_s1:
+        t_cmp1 = st.selectbox("מניה א׳:", cmp_pool, index=0, key="cmp_1")
+    with c_s2:
+        t_cmp2 = st.selectbox("מניה ב׳:", cmp_pool, index=min(1, len(cmp_pool) - 1), key="cmp_2")
+    with c_s3:
+        t_cmp3 = st.selectbox("מניה ג׳:", cmp_pool, index=min(2, len(cmp_pool) - 1), key="cmp_3")
+
+    cmp_tickers = [t_cmp1, t_cmp2, t_cmp3]
+    cmp_rows = []
+    for ct in cmp_tickers:
+        c_info, c_hist = get_full_stock_profile(ct)
+        c_tech = compute_technical_indicators(c_hist)
+        c_price = float(c_info.get("currentPrice") or 100.0)
+        c_target = float(c_info.get("targetMeanPrice") or c_price * 1.12)
+        c_ups = round(((c_target - c_price) / max(c_price, 0.01)) * 100.0, 1)
+        cmp_rows.append({
+            "סימול": ct,
+            "מחיר": f"${c_price:.2f}",
+            "P/E": round(float(c_info.get("trailingPE") or 20.0), 1),
+            "Forward P/E": round(float(c_info.get("forwardPE") or 18.0), 1),
+            "צמיחת הכנסות": f"{float(c_info.get('revenueGrowth') or 0.0)*100:.1f}%",
+            "ROE": f"{float(c_info.get('returnOnEquity') or 0.0)*100:.1f}%",
+            "אפסייד": f"{c_ups:+.1f}%",
+            "RSI": f"{float(c_tech.get('rsi') or 50.0):.1f}",
+        })
+
+    st.dataframe(pd.DataFrame(cmp_rows), use_container_width=True, hide_index=True)
+
+    st.write("")
+    st.markdown("##### 📜 יומן היסטוריית התראות 'מניה חמה' ומעקב ביצועים")
+    if not hot_history_log:
+        st.info("עדיין לא נרשמו התראות מניות חמות ביומן.")
+    else:
+        perf_rows = []
+        for item in hot_history_log[:15]:
+            h_tkr = item.get("ticker", "")
+            alert_p = float(item.get("alert_price") or 0.0)
+            curr_info, _ = get_full_stock_profile(h_tkr)
+            now_p = float(curr_info.get("currentPrice") or alert_p)
+            ret_pct = round(((now_p - alert_p) / max(alert_p, 0.01)) * 100.0, 2) if alert_p > 0 else 0.0
+            perf_rows.append({
+                "תאריך": item.get("date", ""),
+                "מניה": h_tkr,
+                "מחיר בהתראה": f"${alert_p:.2f}",
+                "מחיר נוכחי": f"${now_p:.2f}",
+                "תשואה מאז התראה": f"{ret_pct:+.2f}%",
+                "הנחת P/E": f"-{float(item.get('pe_drop_pct') or 0.0):.1f}%",
+            })
+        st.dataframe(pd.DataFrame(perf_rows), use_container_width=True, hide_index=True)
