@@ -1,22 +1,27 @@
 # -*- coding: utf-8 -*-
 """
-קיימא השקעות וניתוחים — גרסה 8
+קיימא השקעות וניתוחים — גרסה 9
 ================================
-דשבורד מניות בעברית (RTL) בסגנון Investing.com.
+דשבורד מניות בעברית (RTL), כהה וידידותי, בסגנון Investing.com / TradingView.
 
-עקרון מנחה בגרסה זו: **אין נתונים מומצאים**.
-כל מספר מגיע מ-Yahoo Finance (yfinance) או מחושב באופן שקוף מהיסטוריית
-מחירים אמיתית. נתון חסר מוצג כ-"—" ולא מוחלף בנוסחה/הערכה שקטה.
+עקרון מנחה: **אין נתונים מומצאים**. כל מספר מגיע מ-Yahoo Finance (yfinance)
+או מחושב באופן שקוף מהיסטוריית מחירים אמיתית. נתון חסר מוצג כ-"—".
 
-הרצה מקומית:  streamlit run app-v8.py
+מה חדש בגרסה 9 (תיקון v8):
+- תוקן קריסת DuplicateElementKey (מפתחות ייחודיים לכל ווידג'ט בכל לשונית).
+- כל לשונית מבודדת ב-try/except: תקלה בלשונית אחת לא מרוקנת את האחרות,
+  ולעולם לא מוצג traceback גולמי — רק הודעה ידידותית בעברית.
+- עיצוב כהה מלא לכל הווידג'טים (כפתורים, שדות, תפריטים, טבלאות, התראות).
+- כותרת מיושרת לימין, צ'יפי מידע, סטטוס שוק אמריקאי מפורש, מצבי ריק מעוצבים.
+
+הרצה מקומית:  streamlit run app.py
 מפתח Gemini (אופציונלי): st.secrets["GEMINI_API_KEY"] או משתנה סביבה.
 """
 
 import json
 import os
-import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, time as dtime
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -32,14 +37,15 @@ except Exception:  # החבילה אופציונלית — הדשבורד עוב
     genai = None
 
 IL_TZ = ZoneInfo("Asia/Jerusalem")
+NY_TZ = ZoneInfo("America/New_York")
 MISSING = "—"
 DISCLAIMER = (
-    "⚠️ אין זו המלצת השקעה. הנתונים מ-Yahoo Finance ועלולים להיות מעוכבים "
+    "אין זו המלצת השקעה. הנתונים מ-Yahoo Finance ועלולים להיות מעוכבים "
     "או שגויים. הציונים והאותות מחושבים אוטומטית ואינם תחליף לייעוץ מקצועי."
 )
 
 # ---------------------------------------------------------------------------
-# 1. הגדרות עמוד ועיצוב
+# 1. הגדרות עמוד ועיצוב — כהה מהציור הראשון, ניגודיות AA, RTL מלא
 # ---------------------------------------------------------------------------
 st.set_page_config(
     page_title="קיימא השקעות וניתוחים",
@@ -51,57 +57,260 @@ st.set_page_config(
 st.markdown(
     """
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;600;700&display=swap');
-    html, body, [class*="css"], .stApp {
-        font-family: 'Rubik', sans-serif !important;
-        direction: rtl; text-align: right;
-        background-color: #0B0F19; color: #F3F4F6;
+    @import url('https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;600;700;800&display=swap');
+
+    :root {
+        --bg: #0B1220; --surface: #111A2E; --surface2: #16223C;
+        --border: #24314F; --text: #F1F5F9; --muted: #B6C2D9;
+        --accent: #38BDF8; --accent-dark: #0284C7;
+        --green: #34D399; --red: #F87171; --amber: #FBBF24;
     }
-    #MainMenu, footer, .stDeployButton {visibility: hidden; display: none !important;}
-    header {background: transparent !important;}
-    .block-container {padding-top: 1rem !important; max-width: 1200px;}
-
-    .hero-header {
-        background: linear-gradient(135deg, #111827 0%, #1E293B 100%);
-        border: 1px solid rgba(56,189,248,.28); border-radius: 18px;
-        padding: 16px 18px; margin-bottom: 12px;
+    html, body, .stApp, [data-testid="stAppViewContainer"],
+    [data-testid="stHeader"], [data-testid="stToolbar"] {
+        background-color: var(--bg) !important;
+        color: var(--text) !important;
+        font-family: 'Heebo', sans-serif !important;
     }
-    .hero-title {font-size: 1.5rem; font-weight: 700; margin: 0;
-        background: linear-gradient(90deg,#38BDF8,#818CF8);
-        -webkit-background-clip: text; -webkit-text-fill-color: transparent;}
-    .hero-subtitle {font-size: .82rem; color: #94A3B8; margin: 2px 0 0;}
-
-    .kpi-grid {display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr));
-        gap: 8px; margin-bottom: 12px;}
-    .kpi-card {background:#111827; border:1px solid #1F2937; border-radius:14px;
-        padding:11px 8px; text-align:center;}
-    .kpi-label {font-size:.72rem; color:#9CA3AF; margin-bottom:3px;}
-    .kpi-value {font-size:1.08rem; font-weight:700; color:#F9FAFB;}
-    .kpi-sub {font-size:.75rem; margin-top:2px;}
-
-    .stock-card {background:#111827; border:1px solid #1F2937; border-radius:14px;
-        padding:14px; margin-bottom:10px;}
-    .pos {color:#34D399;} .neg {color:#F87171;} .muted {color:#9CA3AF;}
-    .ltr {direction:ltr; unicode-bidi:isolate; display:inline-block;}
-
-    /* שדות קלט כהים — בלי לבן בוהק */
-    .stTextInput input, .stNumberInput input, .stSelectbox div[data-baseweb="select"] > div,
-    .stMultiSelect div[data-baseweb="select"] > div, .stTextArea textarea {
-        background-color:#111827 !important; color:#F3F4F6 !important;
-        border:1px solid #374151 !important; border-radius:10px !important;
+    .stApp { direction: rtl; text-align: right; }
+    .block-container {
+        padding: 1.2rem 1.4rem 3rem !important;
+        max-width: 1400px !important;
+        line-height: 1.65;
     }
-    .stTextInput label, .stSelectbox label, .stMultiSelect label,
-    .stSlider label, .stCheckbox label, .stRadio label {color:#D1D5DB !important;}
-    [data-testid="stDataFrame"] {background:#111827; border-radius:12px;}
-    .stTabs [data-baseweb="tab-list"] {gap:4px; flex-wrap:wrap;}
-    .stTabs [data-baseweb="tab"] {background:#111827; border:1px solid #1F2937;
-        border-radius:10px 10px 0 0; color:#D1D5DB; padding:6px 12px;}
-    .stTabs [aria-selected="true"] {color:#38BDF8 !important; border-bottom:2px solid #38BDF8;}
-    .disclaimer {font-size:.75rem; color:#9CA3AF; border-top:1px solid #1F2937;
-        padding-top:10px; margin-top:18px; line-height:1.6;}
+    #MainMenu, footer, .stDeployButton { visibility: hidden; display: none !important; }
+    header[data-testid="stHeader"] { background: transparent !important; }
+    p, li, span, div, label { font-family: 'Heebo', sans-serif; }
+    a { color: var(--accent) !important; }
+    h1, h2, h3, h4 { color: var(--text) !important; text-align: right; }
+
+    /* ---------- כותרת וצ'יפים ---------- */
+    .hero {
+        background: linear-gradient(135deg, #101B33 0%, #16294D 100%);
+        border: 1px solid var(--border); border-radius: 18px;
+        padding: 20px 22px 16px; margin-bottom: 14px;
+        text-align: right;
+    }
+    .hero-title {
+        font-size: 1.65rem; font-weight: 800; margin: 0 0 4px;
+        color: var(--text); text-align: right; letter-spacing: .2px;
+    }
+    .hero-title .brand { color: var(--accent); }
+    .hero-sub { font-size: .95rem; color: var(--muted); margin: 0 0 12px; text-align: right; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip {
+        background: rgba(56,189,248,.10); border: 1px solid rgba(56,189,248,.35);
+        color: #E0F2FE; border-radius: 999px; padding: 4px 12px;
+        font-size: .82rem; font-weight: 500; white-space: nowrap;
+    }
+    .chip.open  { background: rgba(52,211,153,.12); border-color: rgba(52,211,153,.45); color: #A7F3D0; }
+    .chip.closed{ background: rgba(251,191,36,.10); border-color: rgba(251,191,36,.45); color: #FDE68A; }
+    .chip .dot { display:inline-block; width:8px; height:8px; border-radius:50%;
+        margin-left:6px; vertical-align: middle; }
+    .dot-green { background: var(--green); } .dot-amber { background: var(--amber); }
+
+    /* ---------- כרטיסי מדדים ומניות ---------- */
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 10px; margin: 6px 0 16px; }
+    .kpi-card {
+        background: var(--surface); border: 1px solid var(--border);
+        border-radius: 14px; padding: 13px 14px; text-align: right;
+    }
+    .kpi-label { font-size: .8rem; color: var(--muted); margin-bottom: 3px; font-weight: 500; }
+    .kpi-value { font-size: 1.22rem; font-weight: 700; color: var(--text); line-height: 1.3; }
+    .kpi-sub { font-size: .82rem; margin-top: 3px; color: var(--muted); }
+    .kpi-note { font-size: .74rem; color: var(--muted); margin-top: 5px; line-height: 1.45; }
+    .stock-card {
+        background: var(--surface); border: 1px solid var(--border);
+        border-radius: 16px; padding: 16px 18px; margin-bottom: 8px;
+    }
+    .stock-head { display:flex; justify-content:space-between; align-items:flex-start;
+        flex-wrap:wrap; gap:10px; }
+    .ticker { font-size: 1.15rem; font-weight: 800; color: var(--text); }
+    .company { color: var(--muted); font-size: .92rem; }
+    .sector { color: var(--muted); font-size: .8rem; }
+    .price-block { text-align: left; }
+    .price { font-size: 1.15rem; font-weight: 700; }
+    .metrics { margin-top: 10px; font-size: .93rem; line-height: 2; color: var(--text); }
+    .metrics .k { color: var(--muted); }
+    .pos { color: var(--green) !important; font-weight: 600; }
+    .neg { color: var(--red) !important; font-weight: 600; }
+    .warn { color: var(--amber) !important; font-weight: 600; }
+    .muted { color: var(--muted) !important; }
+    .ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
+    .score-badge { display:inline-block; border-radius:8px; padding:1px 9px;
+        font-weight:700; font-size:.85rem; border:1px solid var(--border);
+        background: var(--surface2); }
+    .rank { font-size: .85rem; color: var(--accent); font-weight: 700; margin: 14px 2px 4px; }
+
+    /* ---------- מצב ריק מעוצב ---------- */
+    .empty-state {
+        background: var(--surface); border: 1.5px dashed var(--border);
+        border-radius: 16px; padding: 28px 22px; text-align: center;
+        color: var(--muted); margin: 12px 0;
+    }
+    .empty-state .big { font-size: 1.08rem; color: var(--text); font-weight: 600; margin-bottom: 6px; }
+    .empty-state p { margin: 4px 0; font-size: .93rem; }
+
+    /* ---------- מדריך ממוספר (HTML, לא רשימת markdown ב-RTL) ---------- */
+    .guide-item { display:flex; gap:12px; align-items:flex-start; padding:7px 2px; }
+    .guide-num {
+        flex: 0 0 26px; width:26px; height:26px; border-radius:50%;
+        background: var(--accent-dark); color:#fff; font-weight:700;
+        display:flex; align-items:center; justify-content:center; font-size:.85rem;
+        margin-top: 2px;
+    }
+    .guide-text { font-size: .95rem; line-height: 1.6; color: var(--text); }
+    .guide-text .muted { font-size: .88rem; }
+
+    .tab-intro { font-size: 1rem; color: var(--text); margin: 4px 0 10px; line-height: 1.6; }
+    .section-title { font-size: 1.12rem; font-weight: 700; margin: 22px 0 8px; color: var(--text); }
+    .disclaimer { font-size: .8rem; color: var(--muted); border-top: 1px solid var(--border);
+        padding-top: 12px; margin-top: 26px; line-height: 1.7; text-align: right; }
+    .scroll-hint { display: none; font-size: .8rem; color: var(--muted); margin: 2px 0 6px; }
+
+    /* ---------- כפתורים: רגיל / ראשי / מושבת / ריחוף ---------- */
+    .stButton > button, .stDownloadButton > button {
+        background: var(--surface2) !important; color: var(--text) !important;
+        border: 1px solid var(--border) !important; border-radius: 11px !important;
+        font-family: 'Heebo', sans-serif !important; font-weight: 600 !important;
+        font-size: .95rem !important; padding: .55rem 1rem !important;
+        min-height: 44px; transition: background .15s, border-color .15s;
+    }
+    .stButton > button:hover, .stDownloadButton > button:hover {
+        background: #1E2E52 !important; border-color: var(--accent) !important;
+        color: #fff !important;
+    }
+    .stButton > button[kind="primary"], .stDownloadButton > button[kind="primary"] {
+        background: var(--accent-dark) !important; color: #FFFFFF !important;
+        border: 1px solid var(--accent) !important;
+    }
+    .stButton > button[kind="primary"]:hover {
+        background: #0369A1 !important; color: #FFFFFF !important;
+    }
+    .stButton > button:disabled, .stDownloadButton > button:disabled {
+        background: #1A2742 !important; color: #8FA3C4 !important;
+        border-color: var(--border) !important; opacity: 1 !important;
+        cursor: not-allowed;
+    }
+    .stButton > button:focus-visible, .stDownloadButton > button:focus-visible {
+        outline: 2px solid var(--accent) !important; outline-offset: 2px;
+    }
+
+    /* ---------- שדות קלט ובחירה ---------- */
+    .stTextInput input, .stNumberInput input, .stTextArea textarea {
+        background: var(--surface) !important; color: var(--text) !important;
+        border: 1px solid var(--border) !important; border-radius: 11px !important;
+        font-family: 'Heebo', sans-serif !important; min-height: 44px;
+        caret-color: var(--accent);
+    }
+    .stTextInput input::placeholder { color: #7E8FAD !important; }
+    .stTextInput input:focus, .stNumberInput input:focus {
+        border-color: var(--accent) !important;
+        box-shadow: 0 0 0 2px rgba(56,189,248,.35) !important;
+    }
+    .stSelectbox div[data-baseweb="select"] > div,
+    .stMultiSelect div[data-baseweb="select"] > div {
+        background: var(--surface) !important; color: var(--text) !important;
+        border: 1px solid var(--border) !important; border-radius: 11px !important;
+        min-height: 44px; font-family: 'Heebo', sans-serif !important;
+    }
+    .stSelectbox div[data-baseweb="select"] span,
+    .stMultiSelect div[data-baseweb="select"] span { color: var(--text) !important; }
+    .stSelectbox svg, .stMultiSelect svg { fill: var(--muted) !important; }
+    /* תפריט נפתח של בחירה */
+    div[data-baseweb="popover"], div[data-baseweb="popover"] > div,
+    ul[data-baseweb="menu"], div[data-baseweb="menu"] {
+        background: var(--surface2) !important; color: var(--text) !important;
+        border: 1px solid var(--border) !important;
+    }
+    li[data-baseweb="menu-item"], div[data-baseweb="menu-item"] {
+        background: var(--surface2) !important; color: var(--text) !important;
+        font-family: 'Heebo', sans-serif !important;
+    }
+    li[data-baseweb="menu-item"]:hover, div[data-baseweb="menu-item"]:hover {
+        background: #22345E !important;
+    }
+    /* תגיות בבחירה מרובה */
+    .stMultiSelect span[data-baseweb="tag"] {
+        background: var(--accent-dark) !important; color: #fff !important;
+    }
+    /* תוויות שדות */
+    .stTextInput label, .stNumberInput label, .stSelectbox label,
+    .stMultiSelect label, .stSlider label, .stCheckbox label,
+    .stRadio label, [data-testid="stWidgetLabel"] p {
+        color: var(--text) !important; font-weight: 500 !important;
+        font-size: .93rem !important;
+    }
+    /* סליידר */
+    .stSlider [data-baseweb="slider"] div[role="slider"] {
+        background: var(--accent) !important; border-color: var(--accent) !important;
+    }
+    .stSlider [data-testid="stTickBar"] { color: var(--muted) !important; }
+    /* רדיו וצ'קבוקס */
+    .stRadio div[role="radiogroup"] label, .stCheckbox label { color: var(--text) !important; }
+
+    /* ---------- לשוניות ---------- */
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin;
+        border-bottom: 2px solid var(--border); padding-bottom: 0;
+    }
+    .stTabs [data-baseweb="tab"] {
+        background: var(--surface) !important; color: #C9D6EE !important;
+        border: 1px solid var(--border); border-bottom: none;
+        border-radius: 12px 12px 0 0; padding: 12px 20px;
+        font-size: 1rem; font-weight: 600; white-space: nowrap;
+        font-family: 'Heebo', sans-serif !important; min-height: 48px;
+    }
+    .stTabs [data-baseweb="tab"]:hover { color: #fff !important; background: var(--surface2) !important; }
+    .stTabs [aria-selected="true"] {
+        color: #fff !important; background: var(--accent-dark) !important;
+        border-color: var(--accent) !important;
+    }
+    .stTabs [data-baseweb="tab-highlight"] { background: var(--accent) !important; }
+    .stTabs [data-baseweb="tab-panel"] { padding-top: 14px; }
+
+    /* ---------- אקספנדר, התראות, טבלאות, התקדמות ---------- */
+    [data-testid="stExpander"] {
+        background: var(--surface) !important; border: 1px solid var(--border) !important;
+        border-radius: 12px !important; margin: 10px 0;
+    }
+    [data-testid="stExpander"] summary {
+        color: var(--text) !important; font-weight: 600; padding: 10px 14px;
+        font-family: 'Heebo', sans-serif !important;
+    }
+    [data-testid="stExpander"] summary:hover { color: var(--accent) !important; }
+    [data-testid="stAlert"] {
+        background: #12263F !important; color: var(--text) !important;
+        border: 1px solid rgba(56,189,248,.4) !important; border-radius: 12px !important;
+        text-align: right;
+    }
+    [data-testid="stAlert"] p { color: var(--text) !important; }
+    [data-testid="stDataFrame"] {
+        background: var(--surface) !important; border: 1px solid var(--border);
+        border-radius: 12px; overflow: hidden;
+    }
+    [data-testid="stProgress"] > div > div {
+        background: var(--accent) !important; border-radius: 999px;
+    }
+    [data-testid="stProgress"] { direction: rtl; }
+    [data-testid="stCaptionContainer"], .stCaption, small {
+        color: var(--muted) !important; font-size: .84rem !important; line-height: 1.6;
+    }
+    [data-testid="stSpinner"] p { color: var(--text) !important; }
+    hr { border-color: var(--border) !important; }
+
+    /* ---------- מובייל ---------- */
     @media (max-width: 640px) {
-        .hero-title {font-size:1.15rem;}
-        .kpi-value {font-size:.95rem;}
+        .block-container { padding: 0.9rem 0.7rem 2.4rem !important; }
+        .hero { padding: 16px 15px 13px; }
+        .hero-title { font-size: 1.3rem; }
+        .hero-sub { font-size: .88rem; }
+        .kpi-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+        .kpi-value { font-size: 1.05rem; }
+        .stTabs [data-baseweb="tab"] { padding: 10px 14px; font-size: .93rem; }
+        .scroll-hint { display: block; }
+        .metrics { line-height: 1.95; font-size: .9rem; }
+        .price-block { text-align: right; }
     }
 </style>
 """,
@@ -128,9 +337,13 @@ SCAN_UNIVERSE = [
     "MMM", "GE", "RTX", "LMT", "NOC", "F", "GM", "MAR", "HLT", "ORLY",
 ]
 
+# (סימול, שם, מטבע, ספרות אחרי הנקודה, הסבר קצר)
 MARKET_INDICES = [
-    ("^GSPC", "S&P 500"), ("^IXIC", "Nasdaq"), ("^DJI", "Dow Jones"),
-    ("^VIX", "VIX"), ("ILS=X", "USD/ILS"),
+    ("^GSPC", "S&P 500", "", 2, "500 החברות הגדולות בארה״ב"),
+    ("^IXIC", "Nasdaq", "", 2, "מדד הטכנולוגיה"),
+    ("^DJI", "Dow Jones", "", 2, "30 חברות ענק ותיקות"),
+    ("^VIX", "VIX — מדד הפחד", "", 2, "עולה כשהמשקיעים חוששים; יורד כשהשוק רגוע"),
+    ("ILS=X", "דולר / שקל", "₪", 4, "כמה שקלים שווה דולר אחד"),
 ]
 
 WATCHLIST_FILE = "watchlist.json"
@@ -138,11 +351,11 @@ HOT_HISTORY_FILE = "hot_alerts_history.json"
 DEFAULT_WATCHLIST = ["NVDA", "GOOGL", "META", "MCD", "MU"]
 
 # ---------------------------------------------------------------------------
-# 3. עזרי עיצוב מספרים (עם בידוד bidi כדי ש-+25.0% יוצג נכון ב-RTL)
+# 3. עזרי עיצוב מספרים — בידוד bidi כדי ש-+25.0% ו-NVDA יוצגו נכון ב-RTL
 # ---------------------------------------------------------------------------
 
 def ltr(text):
-    """עוטף מספר/אחוז ב-span עם כיוון LTR מבודד."""
+    """עוטף מספר/סימול/תאריך ב-span עם כיוון LTR מבודד."""
     return f'<span class="ltr">{text}</span>'
 
 
@@ -158,13 +371,27 @@ def fmt_num(v, digits=1):
     return ltr(f"{float(v):,.{digits}f}") if _is_num(v) else MISSING
 
 
-def fmt_pct(v, digits=1, signed=True):
-    """v כשבר עשרוני (0.25 = 25%)."""
+def fmt_pct(v, digits=1, signed=True, invert=False):
+    """v כשבר עשרוני (0.25 = 25%). invert=True למדדים כמו VIX (עלייה = זהירות)."""
     if not _is_num(v):
-        return MISSING
-    sign = "+" if signed and float(v) > 0 else ""
-    cls = "pos" if float(v) > 0 else ("neg" if float(v) < 0 else "muted")
-    return f'<span class="ltr {cls}">{sign}{float(v) * 100:.{digits}f}%</span>'
+        return f'<span class="muted">{MISSING}</span>'
+    v = float(v)
+    sign = "+" if signed and v > 0 else ""
+    if v == 0:
+        cls = "muted"
+    elif (v > 0) != invert:
+        cls = "pos"
+    else:
+        cls = "warn" if invert else "neg"
+    return f'<span class="ltr {cls}">{sign}{v * 100:.{digits}f}%</span>'
+
+
+def change_html(change, invert=False):
+    """שינוי עם חץ וסימן — לא רק צבע (נגיש לעיוורי צבעים)."""
+    if change is None or not _is_num(change):
+        return f'<span class="muted">{MISSING}</span>'
+    arrow = "▲" if change > 0 else ("▼" if change < 0 else "■")
+    return fmt_pct(change, invert=invert).replace(">", f">{arrow} ", 1)
 
 
 def fmt_big(v):
@@ -188,8 +415,52 @@ def safe_float(v):
     except (TypeError, ValueError):
         return None
 
+
+def txt_money(v):
+    return f"${v:,.2f}" if _is_num(v) else MISSING
+
+
+def txt_pct(v):
+    return f"{v * 100:+.1f}%" if _is_num(v) else MISSING
+
+
+def txt_num(v, d=1):
+    return f"{v:,.{d}f}" if _is_num(v) else MISSING
+
+
+def txt_big(v):
+    if not _is_num(v) or v <= 0:
+        return MISSING
+    if v >= 1e12:
+        return f"${v / 1e12:.2f}T"
+    if v >= 1e9:
+        return f"${v / 1e9:.1f}B"
+    return f"${v / 1e6:.1f}M"
+
 # ---------------------------------------------------------------------------
-# 4. אינדיקטורים טכניים וציון שקוף (פונקציות טהורות — ניתנות לבדיקה)
+# 4. סטטוס שוק אמריקאי — לפי שעון ניו יורק
+# ---------------------------------------------------------------------------
+
+def market_status(now_ny=None):
+    """
+    מחזיר (קוד, טקסט עברי, פתוח?) לפי שעות המסחר הרגילות בוול סטריט:
+    טרום־מסחר 04:00–09:30, מסחר 09:30–16:00, אחרי־מסחר 16:00–20:00 (שעון NY).
+    לא מתחשב בחגים אמריקאיים.
+    """
+    now_ny = now_ny or datetime.now(NY_TZ)
+    if now_ny.weekday() >= 5:  # שבת/ראשון
+        return "closed", "השוק האמריקאי סגור (סוף שבוע)", False
+    t = now_ny.time()
+    if dtime(9, 30) <= t < dtime(16, 0):
+        return "open", "השוק האמריקאי פתוח למסחר", True
+    if dtime(4, 0) <= t < dtime(9, 30):
+        return "pre", "טרום־מסחר בוול סטריט (המסחר הרגיל נפתח ב־16:30 שעון ישראל בקיץ)", False
+    if dtime(16, 0) <= t < dtime(20, 0):
+        return "after", "אחרי־מסחר בוול סטריט (המסחר הרגיל הסתיים)", False
+    return "closed", "השוק האמריקאי סגור כרגע", False
+
+# ---------------------------------------------------------------------------
+# 5. אינדיקטורים טכניים וציון שקוף (פונקציות טהורות — ניתנות לבדיקה)
 # ---------------------------------------------------------------------------
 
 def compute_indicators(df):
@@ -226,9 +497,9 @@ def compute_indicators(df):
         if value is None:
             votes.append((label, 0, "אין מספיק היסטוריה"))
         elif price > value:
-            votes.append((label, 1, f"מחיר מעל {label} (${value:,.2f})"))
+            votes.append((label, 1, f"המחיר מעל {label} (${value:,.2f})"))
         else:
-            votes.append((label, -1, f"מחיר מתחת ל{label} (${value:,.2f})"))
+            votes.append((label, -1, f"המחיר מתחת ל־{label} (${value:,.2f})"))
 
     ma_vote("MA20", ma20)
     ma_vote("MA50", ma50)
@@ -236,7 +507,8 @@ def compute_indicators(df):
 
     if ma50 is not None and ma200 is not None:
         votes.append(("MA50 מול MA200", 1 if ma50 > ma200 else -1,
-                      "MA50 מעל MA200" if ma50 > ma200 else "MA50 מתחת ל-MA200"))
+                      "MA50 מעל MA200 — מגמה ארוכה חיובית" if ma50 > ma200
+                      else "MA50 מתחת ל־MA200 — מגמה ארוכה שלילית"))
 
     if macd > macd_sig:
         votes.append(("MACD", 1, f"MACD ({macd:.2f}) מעל קו האות ({macd_sig:.2f})"))
@@ -244,9 +516,9 @@ def compute_indicators(df):
         votes.append(("MACD", -1, f"MACD ({macd:.2f}) מתחת לקו האות ({macd_sig:.2f})"))
 
     if rsi < 30:
-        votes.append(("RSI", 1, f"RSI {rsi:.0f} — מכירת יתר (פוטנציאל תיקון)"))
+        votes.append(("RSI", 1, f"RSI {rsi:.0f} — מכירת יתר, אולי הזדמנות לתיקון"))
     elif rsi > 70:
-        votes.append(("RSI", -1, f"RSI {rsi:.0f} — קניית יתר"))
+        votes.append(("RSI", -1, f"RSI {rsi:.0f} — קניית יתר, כדאי להיזהר"))
     elif rsi >= 50:
         votes.append(("RSI", 1, f"RSI {rsi:.0f} — מומנטום חיובי"))
     else:
@@ -262,15 +534,15 @@ def compute_indicators(df):
     above_both = (ma50 is not None and ma200 is not None
                   and price > ma50 and price > ma200)
     if below_both and score <= 0:
-        label = "שלילי — מגמת ירידה 🔴"
+        label = "שלילי — מגמת ירידה"
     elif above_both and score >= 40:
-        label = "חיובי — מגמת עלייה 🟢"
+        label = "חיובי — מגמת עלייה"
     elif score >= 40:
-        label = "חיובי 🟢"
+        label = "חיובי"
     elif score <= -40:
-        label = "שלילי 🔴"
+        label = "שלילי"
     else:
-        label = "ניטרלי / מעורב 🟡"
+        label = "ניטרלי / מעורב"
 
     recent = df.tail(30)
     return {
@@ -292,7 +564,6 @@ def composite_score(info, tech, pe_discount=None):
     """
     parts = []  # (שם, משקל, ציון 0..100, הסבר)
 
-    # תמחור: אפסייד ליעד אנליסטים + הנחת P/E מול היסטורי
     price = safe_float(info.get("currentPrice"))
     target = safe_float(info.get("targetMeanPrice"))
     val_scores, val_notes = [], []
@@ -302,11 +573,10 @@ def composite_score(info, tech, pe_discount=None):
         val_notes.append(f"אפסייד ליעד אנליסטים {upside * 100:+.1f}%")
     if pe_discount is not None:
         val_scores.append(max(0.0, min(100.0, 50 - pe_discount * 200)))
-        val_notes.append(f"P/E מול ממוצע היסטורי {pe_discount * 100:+.1f}%")
+        val_notes.append(f"מכפיל רווח מול ממוצע היסטורי {pe_discount * 100:+.1f}%")
     if val_scores:
         parts.append(("תמחור", 0.40, float(np.mean(val_scores)), "; ".join(val_notes)))
 
-    # איכות: ROE, שולי רווח, צמיחת הכנסות
     q_scores, q_notes = [], []
     roe = safe_float(info.get("returnOnEquity"))
     if roe is not None:
@@ -323,7 +593,6 @@ def composite_score(info, tech, pe_discount=None):
     if q_scores:
         parts.append(("איכות פיננסית", 0.35, float(np.mean(q_scores)), "; ".join(q_notes)))
 
-    # מומנטום טכני
     if tech and "score" in tech:
         parts.append(("מומנטום טכני", 0.25, (tech["score"] + 100) / 2,
                       f"ציון טכני {tech['score']:+d} מתוך 100"))
@@ -336,19 +605,19 @@ def composite_score(info, tech, pe_discount=None):
     breakdown = [(name, round(s), note) for name, _, s, note in parts]
 
     if score >= 75:
-        label = "STRONG BUY 🟢🟢"
+        label = "STRONG BUY"
     elif score >= 60:
-        label = "BUY 🟢"
+        label = "BUY"
     elif score >= 45:
-        label = "HOLD 🟡"
+        label = "HOLD"
     elif score >= 30:
-        label = "SELL 🔴"
+        label = "SELL"
     else:
-        label = "STRONG SELL 🔴🔴"
+        label = "STRONG SELL"
     return round(score), label, breakdown
 
 # ---------------------------------------------------------------------------
-# 5. שכבת נתונים — Yahoo Finance בלבד, עם מטמון
+# 6. שכבת נתונים — Yahoo Finance בלבד, עם מטמון
 # ---------------------------------------------------------------------------
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -392,7 +661,7 @@ def get_news(ticker, limit=6):
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_next_earnings(ticker):
-    """תאריך דוח קרוב כמחרוזת, או None."""
+    """תאריך דוח קרוב כמחרוזת DD/MM/YYYY, או None."""
     info = get_info(ticker)
     ts = info.get("earningsTimestamp") or info.get("earningsTimestampStart")
     if ts:
@@ -413,21 +682,31 @@ def get_next_earnings(ticker):
 
 @st.cache_data(ttl=900, show_spinner=False)
 def get_market_strip():
-    """מדדי שוק: מחיר אחרון ושינוי יומי אמיתי מהיסטוריה."""
+    """
+    מדדי שוק עם היסטוריה קצרה לספארקליין.
+    מחזיר רשימת מילונים: label, value, change, points, closes, last_date, note, digits, currency.
+    """
     out = []
     try:
-        data = yf.download([s for s, _ in MARKET_INDICES], period="5d",
+        data = yf.download([s for s, *_ in MARKET_INDICES], period="1mo",
                            progress=False, group_by="ticker", threads=True)
     except Exception:
         return out
-    for symbol, label in MARKET_INDICES:
+    for symbol, label, currency, digits, note in MARKET_INDICES:
         try:
             closes = data[symbol]["Close"].dropna()
-            if len(closes) >= 2:
-                last, prev = float(closes.iloc[-1]), float(closes.iloc[-2])
-                out.append((label, last, last / prev - 1))
-            elif len(closes) == 1:
-                out.append((label, float(closes.iloc[-1]), None))
+            if len(closes) == 0:
+                continue
+            last = float(closes.iloc[-1])
+            prev = float(closes.iloc[-2]) if len(closes) >= 2 else None
+            out.append({
+                "symbol": symbol, "label": label, "currency": currency,
+                "digits": digits, "note": note, "value": last,
+                "change": (last / prev - 1) if prev else None,
+                "points": (last - prev) if prev else None,
+                "closes": [float(c) for c in closes.tail(22)],
+                "last_date": closes.index[-1].strftime("%d/%m/%Y"),
+            })
         except Exception:
             continue
     return out
@@ -436,7 +715,7 @@ def get_market_strip():
 def build_stock_row(ticker):
     """
     שורת מניה אחת לסריקה/כרטיסים. כל הערכים אמיתיים או None.
-    P/E היסטורי: קירוב שקוף = ממוצע מחיר סגירה 6 חודשים / EPS מדווח (trailingEps).
+    מכפיל היסטורי: קירוב שקוף = ממוצע מחיר סגירה 6 חודשים / EPS מדווח (trailingEps).
     """
     info = get_info(ticker)
     hist = get_history(ticker, "1y")
@@ -515,9 +794,9 @@ def scan_universe(tickers, progress_cb=None):
 
 def is_hot(row):
     """
-    לוגיקת 'מניה חמה' המקורית, על נתונים אמיתיים בלבד:
+    לוגיקת 'מניה חמה' על נתונים אמיתיים בלבד:
     רווחית + תזרים חופשי חיובי + צמיחת הכנסות חיובית +
-    P/E נמוך ב-20% לפחות מהממוצע ההיסטורי (קירוב מתועד).
+    מכפיל רווח נמוך ב-20% לפחות מהממוצע ההיסטורי (קירוב מתועד).
     """
     return (
         row["pe_discount"] is not None and row["pe_discount"] <= -0.20
@@ -527,7 +806,7 @@ def is_hot(row):
     )
 
 # ---------------------------------------------------------------------------
-# 6. שמירת מצב: רשימת מעקב (URL + קובץ) והיסטוריית התראות (קובץ)
+# 7. שמירת מצב: רשימת מעקב (URL + קובץ) והיסטוריית התראות (קובץ)
 # ---------------------------------------------------------------------------
 
 def load_json(path, default):
@@ -550,14 +829,15 @@ def save_json(path, data):
 
 
 def get_watchlist():
-    """קודם מה-URL (?wl=NVDA,GOOGL) — שורד רענון; אחר כך מקובץ; אחר כך ברירת מחדל."""
-    param = st.query_params.get("wl")
-    if param:
-        wl = [t.strip().upper() for t in param.split(",") if t.strip()]
-        if wl:
-            return wl
+    """
+    קודם מה-URL (?wl=NVDA,GOOGL) — שורד רענון; רשימה ריקה ב-URL (?wl=) היא ריקה באמת.
+    אחר כך מקובץ; אחר כך ברירת מחדל.
+    """
+    if "wl" in st.query_params:
+        param = st.query_params.get("wl") or ""
+        return [t.strip().upper() for t in param.split(",") if t.strip()]
     wl = load_json(WATCHLIST_FILE, None)
-    if isinstance(wl, list) and wl:
+    if isinstance(wl, list):
         return [str(t).upper() for t in wl]
     return list(DEFAULT_WATCHLIST)
 
@@ -588,16 +868,17 @@ def record_hot_history(hot_rows):
     return log
 
 # ---------------------------------------------------------------------------
-# 7. גרף מתקדם: נרות/קו + נפח + RSI + MACD
+# 8. גרף מתקדם: נרות/קו + נפח + RSI + MACD
 # ---------------------------------------------------------------------------
 
 def render_chart(df, ticker, chart_type="נרות", show_ma=(20, 50, 200),
                  show_rsi=True, show_macd=True):
     if df is None or df.empty:
-        st.info("אין נתוני מחיר זמינים למניה זו.")
+        empty_state("אין נתוני מחיר למניה זו",
+                    "Yahoo Finance לא החזיר היסטוריית מחירים. נסה סימול אחר או רענן בעוד רגע.")
         return
     tech = compute_indicators(df)
-    rows = 1 + 1 + int(show_rsi) + int(show_macd)  # מחיר + נפח + ...
+    rows = 1 + 1 + int(show_rsi) + int(show_macd)
     heights = [0.52, 0.14] + ([0.17] if show_rsi else []) + ([0.17] if show_macd else [])
     fig = make_subplots(rows=rows, cols=1, shared_xaxes=True,
                         vertical_spacing=0.03, row_heights=heights)
@@ -606,7 +887,7 @@ def render_chart(df, ticker, chart_type="נרות", show_ma=(20, 50, 200),
         fig.add_trace(go.Candlestick(
             x=df.index, open=df["Open"], high=df["High"], low=df["Low"],
             close=df["Close"], name="מחיר",
-            increasing_line_color="#10B981", decreasing_line_color="#EF4444",
+            increasing_line_color="#34D399", decreasing_line_color="#F87171",
         ), row=1, col=1)
     else:
         fig.add_trace(go.Scatter(
@@ -624,9 +905,9 @@ def render_chart(df, ticker, chart_type="נרות", show_ma=(20, 50, 200),
             ), row=1, col=1)
 
     if "Volume" in df.columns:
-        colors = ["#10B981" if c >= o else "#EF4444"
+        colors = ["#34D399" if c >= o else "#F87171"
                   for c, o in zip(df["Close"], df.get("Open", df["Close"]))]
-        fig.add_trace(go.Bar(x=df.index, y=df["Volume"], name="נפח",
+        fig.add_trace(go.Bar(x=df.index, y=df["Volume"], name="נפח מסחר",
                              marker_color=colors, opacity=0.55), row=2, col=1)
 
     r = 3
@@ -641,7 +922,7 @@ def render_chart(df, ticker, chart_type="נרות", show_ma=(20, 50, 200),
     if show_macd and tech:
         hist_vals = tech["_macd_line"] - tech["_signal_line"]
         fig.add_trace(go.Bar(x=df.index, y=hist_vals, name="MACD Hist",
-                             marker_color=np.where(hist_vals >= 0, "#10B981", "#EF4444"),
+                             marker_color=np.where(hist_vals >= 0, "#34D399", "#F87171"),
                              opacity=0.6), row=r, col=1)
         fig.add_trace(go.Scatter(x=df.index, y=tech["_macd_line"], name="MACD",
                                  line=dict(color="#38BDF8", width=1.4)), row=r, col=1)
@@ -650,12 +931,12 @@ def render_chart(df, ticker, chart_type="נרות", show_ma=(20, 50, 200),
 
     fig.update_layout(
         template="plotly_dark",
-        paper_bgcolor="rgba(17,24,39,0.95)", plot_bgcolor="rgba(11,15,25,0.95)",
-        margin=dict(l=55, r=15, t=35, b=10), height=560,
+        paper_bgcolor="rgba(17,26,46,0.95)", plot_bgcolor="rgba(11,18,32,0.95)",
+        margin=dict(l=60, r=18, t=40, b=12), height=560,
         xaxis_rangeslider_visible=False,
         legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1,
                     font=dict(size=11, color="#E5E7EB")),
-        font=dict(family="Rubik, sans-serif", size=11, color="#E5E7EB"),
+        font=dict(family="Heebo, sans-serif", size=11, color="#E5E7EB"),
         title=dict(text=f"{ticker} — גרף מחיר", x=0.98, xanchor="right"),
     )
     fig.update_xaxes(showgrid=False)
@@ -664,15 +945,15 @@ def render_chart(df, ticker, chart_type="נרות", show_ma=(20, 50, 200),
                     config={"displayModeBar": True, "displaylogo": False})
 
 # ---------------------------------------------------------------------------
-# 8. שכבת ידידותיות: הסברים בשפה פשוטה, סיכום מניה, כרטיסים
+# 9. שכבת ידידותיות: הסברים פשוטים, סיכום מניה, כרטיסים, מצבי ריק
 # ---------------------------------------------------------------------------
 METRIC_HELP = {
-    "pe": "מכפיל רווח (P/E): כמה משלמים על כל דולר רווח שנתי. נמוך = זול יחסית. "
-          "מתחת ל-15 נחשב זול, 15–25 סביר, מעל 35 יקר (תלוי בענף).",
+    "pe": "מכפיל רווח (P/E): כמה אתה משלם על כל דולר רווח שנתי. נמוך = זול יחסית. "
+          "מתחת ל־15 נחשב זול, 15–25 סביר, מעל 35 יקר (תלוי בענף).",
     "forward_pe": "מכפיל רווח עתידי: כמו P/E אבל לפי תחזית הרווח לשנה הקרובה. "
-                  "נמוך מה-P/E הרגיל = צפויה צמיחה ברווחים.",
+                  "נמוך מה־P/E הרגיל = צפויה צמיחה ברווחים.",
     "peg": "PEG: מכפיל רווח חלקי קצב הצמיחה. סביב 1 = מחיר הוגן לצמיחה, "
-           "מתחת ל-1 זול יחסית, מעל 2 יקר.",
+           "מתחת ל־1 זול יחסית, מעל 2 יקר.",
     "roe": "תשואה על ההון (ROE): כמה רווח החברה מייצרת מהכסף של בעלי המניות. "
            "מעל 15% טוב, מעל 25% מצוין.",
     "margin": "שולי רווח נקי: כמה נשאר מכל דולר מכירות אחרי כל ההוצאות. "
@@ -680,26 +961,32 @@ METRIC_HELP = {
     "growth": "צמיחת הכנסות שנתית: בכמה המכירות גדלו מול השנה שעברה. חיובי = החברה גדלה.",
     "upside": "אפסייד: המרחק באחוזים בין המחיר היום למחיר היעד הממוצע של האנליסטים. "
               "חיובי = האנליסטים רואים מקום לעלייה. זו תחזית, לא הבטחה.",
-    "rsi": "RSI: מד מומנטום 0–100. מתחת ל-30 = המניה נמכרה יותר מדי (אולי הזדמנות), "
+    "rsi": "RSI: מד מומנטום מ־0 עד 100. מתחת ל־30 = המניה נמכרה יותר מדי (אולי הזדמנות), "
            "מעל 70 = נקנתה יותר מדי (זהירות), באמצע = מאוזן.",
     "macd": "MACD: משווה ממוצעי מחיר קצרים וארוכים. כשהוא מעל קו האות — המומנטום "
             "מתחזק; מתחתיו — נחלש.",
     "beta": "בטא: כמה המניה תנודתית מול השוק. 1 = כמו השוק, מעל 1 = תנודתית יותר, "
-            "מתחת ל-1 = רגועה יותר.",
+            "מתחת ל־1 = רגועה יותר.",
     "dividend": "תשואת דיבידנד: התשלום השנתי לבעלי מניות כאחוז מהמחיר. "
                 "2–4% נחשב נאה; גבוה מאוד עלול לרמז על סיכון.",
     "market_cap": "שווי שוק: המחיר של כל החברה (מחיר מניה × מספר מניות). "
                   "מעל 200 מיליארד דולר = חברת ענק.",
     "score": "ציון משוקלל 0–100 מתמחור, איכות פיננסית ומומנטום טכני. "
-             "הפירוק המלא מוצג ליד הציון — אפשר לראות בדיוק ממה הוא מורכב.",
+             "הפירוק המלא מוצג ליד הציון — אתה יכול לראות בדיוק ממה הוא מורכב.",
 }
 
 
-def help_expander(keys):
-    with st.expander("❓ מה המספרים האלה אומרים? (הסבר פשוט)"):
+def help_expander(keys, key_suffix):
+    with st.expander("מה המספרים האלה אומרים? הסבר פשוט"):
         for k in keys:
             if k in METRIC_HELP:
                 st.markdown(f"- {METRIC_HELP[k]}")
+
+
+def empty_state(title, body):
+    st.markdown(
+        f'<div class="empty-state"><div class="big">{title}</div><p>{body}</p></div>',
+        unsafe_allow_html=True)
 
 
 def plain_summary(row):
@@ -725,67 +1012,74 @@ def plain_summary(row):
     return " ".join(parts) if parts else "אין מספיק נתונים לסיכום אמין כרגע."
 
 
-def sparkline_svg(hist, width=120, height=32):
-    """מיני-גרף SVG מהיסטוריית מחיר אמיתית (30 ימי מסחר אחרונים)."""
-    if hist is None or hist.empty or len(hist) < 5:
+def sparkline_svg(closes, width=130, height=34, invert=False):
+    """מיני-גרף SVG מרשימת מחירי סגירה אמיתיים."""
+    if not closes or len(closes) < 5:
         return ""
-    closes = hist["Close"].tail(30).astype(float).tolist()
     lo, hi = min(closes), max(closes)
     rng = (hi - lo) or 1.0
     pts = " ".join(
         f"{i * width / (len(closes) - 1):.1f},{height - 3 - (c - lo) / rng * (height - 6):.1f}"
         for i, c in enumerate(closes))
     up = closes[-1] >= closes[0]
-    color = "#34D399" if up else "#F87171"
+    good = up != invert
+    color = "#34D399" if good else "#F87171"
     arrow = "▲" if up else "▼"
     return (f'<svg width="{width}" height="{height}" role="img" '
-            f'aria-label="מגמת מחיר 30 יום {arrow}">'
+            f'aria-label="מגמת מחיר אחרונה {arrow}">'
             f'<polyline points="{pts}" fill="none" stroke="{color}" stroke-width="2"/></svg>')
 
 
-def change_html(change):
-    """שינוי עם חץ וסימן — לא רק צבע (נגיש לעיוורי צבעים)."""
-    if change is None:
-        return f'<span class="muted">{MISSING}</span>'
-    arrow = "▲" if change > 0 else ("▼" if change < 0 else "■")
-    return fmt_pct(change).replace(">", f">{arrow} ", 1)
+def hist_closes(hist, n=30):
+    if hist is None or hist.empty or "Close" not in hist.columns:
+        return []
+    return [float(c) for c in hist["Close"].tail(n)]
+
+
+def score_badge(row):
+    if row.get("score") is None:
+        return f'<span class="score-badge">{MISSING}</span>'
+    return (f'<span class="score-badge">{ltr(str(row["score"]) + "/100")}'
+            f' · {ltr(row["label"])}</span>')
 
 
 def stock_card(row, key_prefix, show_summary=False):
-    """כרטיס מניה ידידותי עם פעולות בלחיצה אחת."""
+    """כרטיס מניה ידידותי עם פעולות בלחיצה אחת. key_prefix ייחודי לכל לשונית."""
     wl = get_watchlist()
     in_wl = row["ticker"] in wl
+    sector_line = " · ".join(x for x in [row.get("sector"), row.get("industry")] if x)
     st.markdown(
         f"""<div class="stock-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div><b style="font-size:1.05rem">{row['ticker']}</b>
-               <span class="muted"> · {row['name']}</span><br>
-               <span class="muted" style="font-size:.8rem">{row.get('sector') or ''}</span></div>
-          <div style="text-align:left">{sparkline_svg(row.get('hist'))}<br>
-               <b>{fmt_money(row['price'])}</b> {change_html(row.get('day_change'))}</div>
+        <div class="stock-head">
+          <div><span class="ticker">{ltr(row['ticker'])}</span>
+               <span class="company"> · {row['name']}</span><br>
+               <span class="sector">{sector_line}</span></div>
+          <div class="price-block">{sparkline_svg(hist_closes(row.get('hist')))}<br>
+               <span class="price">{fmt_money(row['price'])}</span>
+               {change_html(row.get('day_change'))}
+               <span class="muted" style="font-size:.78rem">מהסגירה הקודמת</span></div>
         </div>
-        <div style="margin-top:8px;font-size:.9rem;line-height:1.9">
-          מכפיל רווח: <b>{fmt_num(row.get('pe'))}</b> ·
-          עתידי: <b>{fmt_num(row.get('forward_pe'))}</b> ·
-          שווי שוק: <b>{fmt_big(row.get('market_cap'))}</b><br>
-          יעד אנליסטים: <b>{fmt_money(row.get('target'))}</b>
-          (אפסייד {fmt_pct(row.get('upside'))}) ·
-          ציון: <b>{row['score'] if row.get('score') is not None else MISSING}/100</b>
-          · {row.get('label') or ''}
+        <div class="metrics">
+          <span class="k">מכפיל רווח:</span> <b>{fmt_num(row.get('pe'))}</b> ·
+          <span class="k">עתידי:</span> <b>{fmt_num(row.get('forward_pe'))}</b> ·
+          <span class="k">שווי שוק:</span> <b>{fmt_big(row.get('market_cap'))}</b><br>
+          <span class="k">יעד אנליסטים:</span> <b>{fmt_money(row.get('target'))}</b>
+          (<span class="k">אפסייד</span> {fmt_pct(row.get('upside'))}) ·
+          <span class="k">ציון:</span> {score_badge(row)}
         </div></div>""",
         unsafe_allow_html=True,
     )
     if show_summary:
-        st.info(f"💬 **בשפה פשוטה:** {plain_summary(row)}")
+        st.info(f"**בשפה פשוטה:** {plain_summary(row)}")
     c1, c2 = st.columns(2)
     with c1:
-        if st.button("🔬 ניתוח מלא", key=f"{key_prefix}_deep_{row['ticker']}",
-                     use_container_width=True):
+        if st.button("ניתוח מלא", key=f"{key_prefix}_deep_{row['ticker']}",
+                     use_container_width=True, type="primary"):
             st.session_state.selected_deep_ticker = row["ticker"]
             st.session_state.goto_deep = True
             st.rerun()
     with c2:
-        label = "⭐ הסר ממעקב" if in_wl else "⭐ הוסף למעקב"
+        label = "הסר מהמעקב שלי" if in_wl else "הוסף למעקב שלי"
         if st.button(label, key=f"{key_prefix}_wl_{row['ticker']}",
                      use_container_width=True):
             wl = [t for t in wl if t != row["ticker"]] if in_wl else wl + [row["ticker"]]
@@ -795,35 +1089,10 @@ def stock_card(row, key_prefix, show_summary=False):
 
 def rows_to_table(rows, columns):
     """טבלה נקייה לתצוגה + הורדה. columns: [(מפתח, כותרת, פונקציית עיצוב-טקסט)]."""
-    data = []
-    for r in rows:
-        data.append({title: fn(r) for _, title, fn in columns})
-    return pd.DataFrame(data)
-
-
-def txt_money(v):
-    return f"${v:,.2f}" if _is_num(v) else MISSING
-
-
-def txt_pct(v):
-    return f"{v * 100:+.1f}%" if _is_num(v) else MISSING
-
-
-def txt_num(v, d=1):
-    return f"{v:,.{d}f}" if _is_num(v) else MISSING
-
-
-def txt_big(v):
-    if not _is_num(v) or v <= 0:
-        return MISSING
-    if v >= 1e12:
-        return f"${v / 1e12:.2f}T"
-    if v >= 1e9:
-        return f"${v / 1e9:.1f}B"
-    return f"${v / 1e6:.1f}M"
+    return pd.DataFrame([{title: fn(r) for _, title, fn in columns} for r in rows])
 
 # ---------------------------------------------------------------------------
-# 9. Gemini AI — דוח מבוסס נתונים אמיתיים בלבד
+# 10. Gemini AI — דוח מבוסס נתונים אמיתיים בלבד
 # ---------------------------------------------------------------------------
 
 def get_gemini_key():
@@ -837,8 +1106,8 @@ def get_gemini_key():
 def ai_report(ticker, row, angle):
     key = get_gemini_key()
     if not key or genai is None:
-        return ("⚠️ דוח AI לא זמין: לא הוגדר מפתח Gemini. "
-                "הוסיפו GEMINI_API_KEY ב-Secrets של Streamlit Cloud כדי להפעיל.")
+        return ("דוח AI לא זמין כרגע: לא הוגדר מפתח Gemini. "
+                "הוסף GEMINI_API_KEY ב־Secrets של Streamlit Cloud כדי להפעיל אותו.")
     facts = {
         "ticker": ticker, "name": row["name"], "price": row["price"],
         "pe": row["pe"], "forward_pe": row["forward_pe"],
@@ -854,255 +1123,344 @@ def ai_report(ticker, row, angle):
     prompt = f"""אתה אנליסט מניות. כתוב בעברית פשוטה וברורה ניתוח למניית {ticker} בזווית: {angle}.
 השתמש אך ורק במספרים הבאים (מ-Yahoo Finance). אסור להמציא מספרים, תאריכים או אירועים.
 אם נתון חסר (null) — ציין שהוא חסר ואל תנחש.
-מבנה: 1. 💎 תמחור 2. 📈 מגמה טכנית 3. ⚠️ סיכונים 4. ✅ שורה תחתונה.
+מבנה: 1. תמחור 2. מגמה טכנית 3. סיכונים 4. שורה תחתונה.
 סיים במשפט: אין זו המלצת השקעה.
 נתונים: {json.dumps(facts, ensure_ascii=False)}"""
     try:
         genai.configure(api_key=key)
         model = genai.GenerativeModel("gemini-2.5-flash")
         return model.generate_content(prompt).text
-    except Exception as e:
-        return f"⚠️ שגיאה בהפקת דוח AI: {e}. נסו שוב בעוד רגע."
+    except Exception:
+        return "משהו השתבש בהפקת דוח ה־AI. נסה שוב בעוד רגע."
 
 # ---------------------------------------------------------------------------
-# 10. ממשק ראשי
+# 11. ממשק ראשי
 # ---------------------------------------------------------------------------
 if "selected_deep_ticker" not in st.session_state:
     st.session_state.selected_deep_ticker = "NVDA"
 if "scan_rows" not in st.session_state:
     st.session_state.scan_rows = None
+if "last_scan_at" not in st.session_state:
+    st.session_state.last_scan_at = None
 
-now_il = datetime.now(IL_TZ).strftime("%d/%m/%Y %H:%M")
+now_il = datetime.now(IL_TZ)
+status_code, status_text, market_open = market_status()
+status_chip_cls = "open" if market_open else "closed"
+status_dot = "dot-green" if market_open else "dot-amber"
+
 st.markdown(
-    f"""<div class="hero-header">
-        <p class="hero-title">📈 קיימא השקעות וניתוחים</p>
-        <p class="hero-subtitle">נתונים מ-Yahoo Finance (ייתכן עיכוב של עד 15 דקות) ·
-        עודכן: {now_il} שעון ישראל · גרסה 8 — נתונים אמיתיים בלבד, בלי מספרים מומצאים</p>
+    f"""<div class="hero">
+        <p class="hero-title"><span class="brand">קיימא</span> השקעות וניתוחים</p>
+        <p class="hero-sub">דשבורד מניות בעברית פשוטה — סינון, ניתוח והשוואה, עם הסבר לכל מספר.</p>
+        <div class="chips">
+          <span class="chip {status_chip_cls}"><span class="dot {status_dot}"></span>{status_text}</span>
+          <span class="chip">מקור הנתונים: {ltr('Yahoo Finance')}</span>
+          <span class="chip">עודכן: {ltr(now_il.strftime('%d/%m/%Y %H:%M'))} שעון ישראל</span>
+          <span class="chip">ייתכן עיכוב של עד {ltr('15')} דקות</span>
+        </div>
     </div>""",
     unsafe_allow_html=True,
 )
 
-with st.expander("🧭 איך להשתמש בדשבורד? (30 שניות)"):
-    st.markdown(
-        """
-        1. **🔥 המלצות חמות** — מניות רווחיות וצומחות שהמכפיל שלהן ירד בחדות מול העבר.
-        2. **🔎 סקרינר** — סינון חופשי לפי ענף, מכפיל, אפסייד ושווי שוק.
-        3. **👑 10 הגדולות** — החברות הגדולות בוול סטריט, ממוינות לפי שווי שוק אמיתי.
-        4. **⭐ במעקב שלי** — הרשימה האישית שלך (נשמרת בקישור — שמור אותו במועדפים).
-        5. **🔬 ניתוח מניה** — גרף מקצועי, מדדים, חדשות, דוחות וסיכום בשפה פשוטה.
-        6. **⚖️ השוואה** — שלוש מניות זו מול זו, ויומן התראות.
+with st.expander("איך להשתמש בדשבורד? חצי דקה וזה ברור"):
+    guide = [
+        ("המלצות חמות", "מניות רווחיות וצומחות שהמכפיל שלהן ירד בחדות מול העבר."),
+        ("סקרינר", "אתה קובע את הכללים: ענף, מכפיל, אפסייד ושווי שוק."),
+        ("10 הגדולות", "החברות הגדולות בוול סטריט, ממוינות לפי שווי שוק אמיתי."),
+        ("במעקב שלי", "הרשימה האישית שלך. היא נשמרת בקישור הדף — שמור אותו במועדפים."),
+        ("ניתוח מניה", "גרף מקצועי, מדדים, חדשות, דוחות וסיכום בשפה פשוטה."),
+        ("השוואה והיסטוריה", "שלוש מניות זו מול זו, ויומן ההתראות של מניות חמות."),
+    ]
+    st.markdown("".join(
+        f'<div class="guide-item"><div class="guide-num">{i}</div>'
+        f'<div class="guide-text"><b>{title}</b> — '
+        f'<span class="muted">{body}</span></div></div>'
+        for i, (title, body) in enumerate(guide, start=1)
+    ), unsafe_allow_html=True)
+    st.caption("בכל מקום תמצא הסבר פשוט למספרים. נתון שלא זמין מסומן \"—\" ולא מומצא.")
 
-        בכל מקום תמצא הסבר פשוט למספרים, ונתון חסר יסומן "—" במקום להיות מומצא.
-        """
-    )
 
-# רצועת שוק
-strip = get_market_strip()
-if strip:
-    cards = "".join(
-        f'<div class="kpi-card"><div class="kpi-label">{label}</div>'
-        f'<div class="kpi-value">{ltr(f"{value:,.2f}")}</div>'
-        f'<div class="kpi-sub">{change_html(change)}</div></div>'
-        for label, value, change in strip
-    )
-    st.markdown(f'<div class="kpi-grid">{cards}</div>', unsafe_allow_html=True)
-else:
-    st.caption("מדדי השוק לא נטענו כרגע — נסו לרענן בעוד רגע.")
+def render_market_strip():
+    strip = get_market_strip()
+    if not strip:
+        empty_state("מדדי השוק לא נטענו כרגע",
+                    "Yahoo Finance לא ענה. רענן את הדף בעוד רגע — שאר הדשבורד עובד כרגיל.")
+        return
+    cards = []
+    for item in strip:
+        is_vix = item["symbol"] == "^VIX"
+        value_txt = f"{item['currency']}{item['value']:,.{item['digits']}f}"
+        points_txt = ""
+        if item["points"] is not None:
+            sign = "+" if item["points"] > 0 else ""
+            points_txt = ltr(f"{sign}{item['points']:,.{item['digits']}f}")
+        when = "ערך אחרון" if market_open else f"סגירה אחרונה · {ltr(item['last_date'])}"
+        cards.append(
+            f'<div class="kpi-card"><div class="kpi-label">{item["label"]}</div>'
+            f'<div class="kpi-value">{ltr(value_txt)}</div>'
+            f'<div class="kpi-sub">{change_html(item["change"], invert=is_vix)}'
+            f' {points_txt} <span class="muted">מהסגירה הקודמת</span></div>'
+            f'{sparkline_svg(item["closes"], width=150, height=36, invert=is_vix)}'
+            f'<div class="kpi-note">{when} · {item["note"]}</div></div>'
+        )
+    st.markdown(f'<div class="kpi-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
+
+
+try:
+    render_market_strip()
+except Exception:
+    empty_state("מדדי השוק לא נטענו כרגע", "רענן את הדף בעוד רגע — שאר הדשבורד עובד כרגיל.")
 
 # חיפוש מהיר עם הצעות
 all_tickers = sorted(set(SCAN_UNIVERSE + get_watchlist()))
 search_col, btn_col = st.columns([4, 1])
 with search_col:
     search_pick = st.selectbox(
-        "🔍 חיפוש מניה מהיר (הקלידו סימול, למשל NVDA או AAPL)",
+        "חיפוש מניה מהיר — הקלד סימול, למשל NVDA או AAPL",
         options=[""] + all_tickers,
-        format_func=lambda t: "בחרו מניה…" if t == "" else t,
+        format_func=lambda t: "בחר מניה…" if t == "" else t,
         key="quick_search",
     )
 with btn_col:
     st.write("")
-    if st.button("פתח ניתוח", use_container_width=True, disabled=not search_pick):
+    if st.button("פתח ניתוח", key="quick_search_btn", use_container_width=True,
+                 type="primary", disabled=not search_pick):
         st.session_state.selected_deep_ticker = search_pick
         st.session_state.goto_deep = True
 
 if st.session_state.pop("goto_deep", False):
-    st.info(f"👇 הניתוח המלא של **{st.session_state.selected_deep_ticker}** "
-            "נמצא בלשונית «🔬 ניתוח מניה» למטה.")
+    st.info(f"הניתוח המלא של **{st.session_state.selected_deep_ticker}** "
+            "מחכה לך בלשונית «ניתוח מניה» למטה.")
 
+st.markdown('<div class="scroll-hint">אפשר לגלול את שורת הלשוניות הצידה כדי לראות את כולן.</div>',
+            unsafe_allow_html=True)
 tab_hot, tab_screen, tab_mega, tab_watch, tab_deep, tab_compare = st.tabs([
-    "🔥 המלצות חמות", "🔎 סקרינר", "👑 10 הגדולות",
-    "⭐ במעקב שלי", "🔬 ניתוח מניה", "⚖️ השוואה והיסטוריה",
+    "המלצות חמות", "סקרינר", "10 הגדולות",
+    "במעקב שלי", "ניתוח מניה", "השוואה והיסטוריה",
 ])
 
 
-def ensure_scan(button_label="▶️ הרץ סריקה (כ-100 מניות, נתונים אמיתיים)"):
-    """סריקה כבדה רק בלחיצה; התוצאה נשמרת בסשן ובמטמון."""
-    if st.session_state.scan_rows is None:
-        if st.button(button_label, key="run_scan", use_container_width=True):
-            bar = st.progress(0, text="סורק מניות מ-Yahoo Finance…")
+def ensure_scan(key_suffix):
+    """
+    סריקה כבדה רק בלחיצה; התוצאה נשמרת בסשן ובמטמון.
+    key_suffix ייחודי לכל לשונית — זה התיקון לקריסת DuplicateElementKey של v8.
+    """
+    if st.session_state.scan_rows is not None:
+        return st.session_state.scan_rows
+    empty_state(
+        "עוד לא הרצת סריקה",
+        "לחץ על הכפתור ואסרוק עבורך כ־100 מניות גדולות מ־Yahoo Finance. "
+        "הסריקה הראשונה לוקחת כחצי דקה; אחר כך הכול במטמון ומהיר.")
+    if st.button("הרץ סריקה — כ־100 מניות, נתונים אמיתיים",
+                 key=f"run_scan_{key_suffix}", use_container_width=True, type="primary"):
+        bar = st.progress(0, text="מתחיל לסרוק…")
 
-            def cb(done, total):
-                bar.progress(done / total, text=f"סורק… {done}/{total} מניות")
+        def cb(done, total):
+            bar.progress(done / total, text=f"סורק מניות מ־Yahoo Finance… {done} מתוך {total}")
 
-            with st.spinner("טוען נתונים אמיתיים, זה לוקח כחצי דקה בפעם הראשונה…"):
-                st.session_state.scan_rows = scan_universe(SCAN_UNIVERSE, cb)
-            bar.empty()
-            st.rerun()
-        else:
-            st.info("לחצו על הכפתור כדי לסרוק כ-100 מניות גדולות. "
-                    "הסריקה הראשונה לוקחת כחצי דקה; אחר כך הכול במטמון ומהיר.")
-            return None
-    return st.session_state.scan_rows
+        with st.spinner("טוען נתונים אמיתיים, זה לוקח כחצי דקה בפעם הראשונה…"):
+            st.session_state.scan_rows = scan_universe(SCAN_UNIVERSE, cb)
+        st.session_state.last_scan_at = datetime.now(IL_TZ).strftime("%d/%m/%Y %H:%M")
+        bar.empty()
+        st.rerun()
+    return None
 
 
-# --- לשונית: המלצות חמות ---------------------------------------------------
-with tab_hot:
-    st.markdown("**מניות רווחיות, עם תזרים חיובי וצמיחה, שהמכפיל שלהן נמוך "
-                "ב-20% לפחות מהממוצע ההיסטורי שלהן.**")
-    st.caption("מכפיל היסטורי = קירוב שקוף: ממוצע מחיר סגירה ב-6 החודשים האחרונים "
-               "חלקי הרווח למניה המדווח (EPS). כל הקלטים מוצגים בכרטיס כדי שתוכלו לאמת.")
-    rows = ensure_scan()
-    if rows is not None:
-        hot = sorted([r for r in rows if is_hot(r)],
-                     key=lambda r: r["pe_discount"])
-        st.caption(f"נסרקו {len(rows)} מניות · נמצאו {len(hot)} מניות חמות · {DISCLAIMER}")
-        if not hot:
-            st.info("היום אין מניות שעומדות בכל הקריטריונים. זה תקין — "
-                    "הסינון מחמיר בכוונה. אפשר להרחיב בסקרינר בלשונית הבאה.")
-        else:
-            record_hot_history(hot)
-            for r in hot:
-                stock_card(r, "hot", show_summary=True)
-                st.caption(
-                    f"למה היא כאן? מכפיל נוכחי {txt_num(r['pe'])} מול היסטורי "
-                    f"{txt_num(r['pe_hist'])} (הנחה {txt_pct(r['pe_discount'])}), "
-                    f"שולי רווח {txt_pct(r['profit_margin'])}, "
-                    f"צמיחת הכנסות {txt_pct(r['revenue_growth'])}, תזרים חופשי חיובי.")
-        help_expander(["pe", "upside", "score"])
+def render_hot_tab():
+    st.markdown('<p class="tab-intro">מניות רווחיות וצומחות, שהמחיר שלהן ירד '
+                'ביחס לרווחים — אולי הזדמנות, אולי מלכודת. הנתונים לפניך.</p>',
+                unsafe_allow_html=True)
+    with st.expander("איך נבחרת מניה חמה?"):
+        st.markdown(
+            "מניה נכנסת לרשימה רק אם היא עומדת בכל התנאים: רווחית, תזרים מזומנים "
+            "חופשי חיובי, הכנסות צומחות, ומכפיל הרווח שלה נמוך ב־20% לפחות "
+            "מהממוצע ההיסטורי שלה. המכפיל ההיסטורי הוא קירוב שקוף: ממוצע מחיר "
+            "הסגירה ב־6 החודשים האחרונים חלקי הרווח למניה המדווח (EPS). "
+            "כל הקלטים מוצגים בכרטיס כדי שתוכל לאמת בעצמך.")
+    rows = ensure_scan("hot")
+    if rows is None:
+        return
+    hot = sorted([r for r in rows if is_hot(r)], key=lambda r: r["pe_discount"])
+    st.caption(f"נסרקו {len(rows)} מניות · נמצאו {len(hot)} מניות חמות. {DISCLAIMER}")
+    if not hot:
+        empty_state("היום אין מניות חמות",
+                    "אף מניה לא עומדת בכל הקריטריונים — הסינון מחמיר בכוונה. "
+                    "נסה את הסקרינר בלשונית הבאה, שם אתה קובע את הכללים.")
+    else:
+        record_hot_history(hot)
+        for r in hot:
+            stock_card(r, "hot", show_summary=True)
+            st.caption(
+                f"למה היא כאן? מכפיל נוכחי {txt_num(r['pe'])} מול היסטורי "
+                f"{txt_num(r['pe_hist'])} (הנחה {txt_pct(r['pe_discount'])}), "
+                f"שולי רווח {txt_pct(r['profit_margin'])}, "
+                f"צמיחת הכנסות {txt_pct(r['revenue_growth'])}, תזרים חופשי חיובי.")
+    help_expander(["pe", "upside", "score"], "hot")
 
-# --- לשונית: סקרינר ---------------------------------------------------------
-with tab_screen:
-    st.markdown("**סינון חופשי של כ-100 המניות הגדולות — לפי מה שחשוב לכם.**")
-    rows = ensure_scan()
-    if rows is not None:
-        sectors = sorted({r["sector"] for r in rows if r["sector"]})
-        f1, f2, f3, f4 = st.columns(4)
-        with f1:
-            sel_sectors = st.multiselect("ענף", sectors, key="f_sector")
-        with f2:
-            max_pe = st.slider("מכפיל רווח מקסימלי", 5, 80, 80, key="f_pe")
-        with f3:
-            min_upside = st.slider("אפסייד מינימלי (%)", -50, 60, -50, key="f_up")
-        with f4:
-            min_mcap = st.selectbox("שווי שוק מינימלי",
-                                    [0, 50, 100, 200, 500, 1000],
-                                    format_func=lambda v: "הכול" if v == 0 else f"${v}B+",
-                                    key="f_mcap")
-        query = st.text_input("חיפוש לפי סימול או שם חברה", key="f_query")
 
-        filtered = []
-        for r in rows:
-            if sel_sectors and r["sector"] not in sel_sectors:
-                continue
-            if r["pe"] is None or r["pe"] > max_pe:
-                continue
-            if r["upside"] is None or r["upside"] * 100 < min_upside:
-                continue
-            if min_mcap and (r["market_cap"] is None or r["market_cap"] < min_mcap * 1e9):
-                continue
-            if query and query.upper() not in r["ticker"] \
-                    and query.lower() not in r["name"].lower():
-                continue
-            filtered.append(r)
-        filtered.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0)))
+def render_screen_tab():
+    st.markdown('<p class="tab-intro">סינון חופשי של כ־100 המניות הגדולות — '
+                'לפי מה שחשוב לך.</p>', unsafe_allow_html=True)
+    rows = ensure_scan("screen")
+    if rows is None:
+        return
+    sectors = sorted({r["sector"] for r in rows if r["sector"]})
+    f1, f2 = st.columns(2)
+    with f1:
+        sel_sectors = st.multiselect("ענף (אפשר כמה)", sectors, key="screen_sector",
+                                     placeholder="כל הענפים")
+    with f2:
+        query = st.text_input("חיפוש לפי סימול או שם חברה", key="screen_query",
+                              placeholder="למשל: NVDA או Apple")
+    f3, f4, f5 = st.columns(3)
+    with f3:
+        max_pe = st.slider("מכפיל רווח מקסימלי", 5, 80, 80, key="screen_pe")
+    with f4:
+        min_upside = st.slider("אפסייד מינימלי (%)", -50, 60, -50, key="screen_upside")
+    with f5:
+        min_mcap = st.selectbox("שווי שוק מינימלי", [0, 50, 100, 200, 500, 1000],
+                                format_func=lambda v: "הכול" if v == 0 else f"${v}B+",
+                                key="screen_mcap")
 
-        st.caption(f"נמצאו {len(filtered)} מניות מתוך {len(rows)} שנסרקו.")
-        if not filtered:
-            st.info("אף מניה לא עומדת בסינון. נסו להרחיב את המכפיל או להוריד את האפסייד המינימלי.")
-        else:
-            table = rows_to_table(filtered, [
-                ("ticker", "סימול", lambda r: r["ticker"]),
-                ("name", "חברה", lambda r: r["name"]),
-                ("price", "מחיר", lambda r: txt_money(r["price"])),
-                ("day", "שינוי יומי", lambda r: txt_pct(r["day_change"])),
-                ("pe", "P/E", lambda r: txt_num(r["pe"])),
-                ("fpe", "Forward P/E", lambda r: txt_num(r["forward_pe"])),
-                ("mcap", "שווי שוק", lambda r: txt_big(r["market_cap"])),
-                ("target", "יעד אנליסטים", lambda r: txt_money(r["target"])),
-                ("upside", "אפסייד", lambda r: txt_pct(r["upside"])),
-                ("score", "ציון", lambda r: txt_num(r["score"], 0)),
-                ("label", "תווית", lambda r: r["label"]),
-            ])
-            st.dataframe(table, use_container_width=True, hide_index=True)
-            st.download_button("⬇️ הורד CSV", table.to_csv(index=False).encode("utf-8-sig"),
-                               "screener.csv", "text/csv")
-            st.markdown("#### הכרטיסים המובילים")
-            for r in filtered[:5]:
-                stock_card(r, "screen")
-        help_expander(["pe", "forward_pe", "upside", "market_cap", "score"])
+    filtered = []
+    for r in rows:
+        if sel_sectors and r["sector"] not in sel_sectors:
+            continue
+        if r["pe"] is None or r["pe"] > max_pe:
+            continue
+        if r["upside"] is None or r["upside"] * 100 < min_upside:
+            continue
+        if min_mcap and (r["market_cap"] is None or r["market_cap"] < min_mcap * 1e9):
+            continue
+        if query and query.upper() not in r["ticker"] \
+                and query.lower() not in r["name"].lower():
+            continue
+        filtered.append(r)
+    filtered.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0)))
 
-# --- לשונית: 10 הגדולות -----------------------------------------------------
-with tab_mega:
-    st.markdown("**עשר החברות הגדולות בוול סטריט, ממוינות לפי שווי שוק אמיתי מהגדול לקטן.**")
-    if st.button("▶️ טען את 10 הגדולות", key="load_mega", use_container_width=True) \
-            or "mega_rows" in st.session_state:
-        if "mega_rows" not in st.session_state:
+    st.caption(f"נמצאו {len(filtered)} מניות מתוך {len(rows)} שנסרקו, ממוינות לפי ציון.")
+    if not filtered:
+        empty_state("אף מניה לא עומדת בסינון שלך",
+                    "נסה להרחיב את מכפיל הרווח, להוריד את האפסייד המינימלי, "
+                    "או לנקות את בחירת הענף.")
+        return
+    table = rows_to_table(filtered, [
+        ("ticker", "סימול", lambda r: r["ticker"]),
+        ("name", "חברה", lambda r: r["name"]),
+        ("price", "מחיר", lambda r: txt_money(r["price"])),
+        ("day", "שינוי מהסגירה הקודמת", lambda r: txt_pct(r["day_change"])),
+        ("pe", "P/E", lambda r: txt_num(r["pe"])),
+        ("fpe", "Forward P/E", lambda r: txt_num(r["forward_pe"])),
+        ("mcap", "שווי שוק", lambda r: txt_big(r["market_cap"])),
+        ("target", "יעד אנליסטים", lambda r: txt_money(r["target"])),
+        ("upside", "אפסייד", lambda r: txt_pct(r["upside"])),
+        ("score", "ציון", lambda r: txt_num(r["score"], 0)),
+        ("label", "תווית", lambda r: r["label"]),
+    ])
+    st.dataframe(table, use_container_width=True, hide_index=True)
+    st.download_button("הורד את הטבלה כ־CSV", table.to_csv(index=False).encode("utf-8-sig"),
+                       "screener.csv", "text/csv", key="screen_csv")
+    st.markdown('<p class="section-title">הכרטיסים המובילים לפי ציון</p>',
+                unsafe_allow_html=True)
+    for r in filtered[:5]:
+        stock_card(r, "screen")
+    help_expander(["pe", "forward_pe", "upside", "market_cap", "score"], "screen")
+
+
+def render_mega_tab():
+    st.markdown('<p class="tab-intro">עשר החברות הגדולות בוול סטריט, '
+                'ממוינות לפי שווי שוק אמיתי — מהגדולה לקטנה.</p>',
+                unsafe_allow_html=True)
+    if "mega_rows" not in st.session_state:
+        empty_state("עוד לא טענת את 10 הגדולות",
+                    "לחץ על הכפתור ואביא את הנתונים העדכניים מ־Yahoo Finance. "
+                    "אחרי הטעינה הראשונה הכול במטמון לשעה.")
+        if st.button("טען את 10 הגדולות", key="mega_load",
+                     use_container_width=True, type="primary"):
             with st.spinner("טוען נתונים אמיתיים…"):
                 st.session_state.mega_rows = scan_universe(MEGA_CAP_TICKERS)
-        mega = sorted(st.session_state.mega_rows,
-                      key=lambda r: -(r["market_cap"] or 0))
-        for i, r in enumerate(mega, start=1):
-            st.markdown(f"**#{i}**")
-            stock_card(r, "mega")
-    else:
-        st.info("לחצו כדי לטעון. הנתונים נשמרים במטמון לשעה.")
-    help_expander(["market_cap", "pe", "upside"])
+            st.rerun()
+        return
+    mega = sorted(st.session_state.mega_rows, key=lambda r: -(r["market_cap"] or 0))
+    if not mega:
+        empty_state("לא הצלחתי לטעון את הנתונים",
+                    "Yahoo Finance לא ענה כרגע. רענן את הדף ונסה שוב בעוד רגע.")
+        if st.button("נסה שוב", key="mega_retry", use_container_width=True, type="primary"):
+            del st.session_state.mega_rows
+            st.rerun()
+        return
+    for i, r in enumerate(mega, start=1):
+        st.markdown(f'<div class="rank">מקום {ltr("#" + str(i))} בשווי שוק</div>',
+                    unsafe_allow_html=True)
+        stock_card(r, "mega")
+    help_expander(["market_cap", "pe", "upside"], "mega")
 
-# --- לשונית: במעקב שלי -------------------------------------------------------
-with tab_watch:
-    st.markdown("**הרשימה האישית שלך.** היא נשמרת בקישור הדף — שמור אותו במועדפים "
-                "כדי שהרשימה תישמר גם במכשיר אחר.")
+
+def render_watch_tab():
+    st.markdown('<p class="tab-intro">הרשימה האישית שלך, עם מחיר, ציון וסיכום פשוט '
+                'לכל מניה. הרשימה נשמרת בקישור הדף — שמור אותו במועדפים.</p>',
+                unsafe_allow_html=True)
     wl = get_watchlist()
     add_col, btn_col = st.columns([4, 1])
     with add_col:
-        new_ticker = st.text_input("הוסף סימול מניה (למשל AMD, TSLA, או מניה ישראלית כמו TEVA)",
-                                   key="wl_add").strip().upper()
+        new_ticker = st.text_input(
+            "הוסף סימול מניה", key="watch_add",
+            placeholder="למשל AMD, TSLA, או מניה ישראלית כמו TEVA").strip().upper()
     with btn_col:
         st.write("")
-        if st.button("➕ הוסף", use_container_width=True, disabled=not new_ticker):
+        if st.button("הוסף לרשימה", key="watch_add_btn", use_container_width=True,
+                     type="primary", disabled=not new_ticker):
             if new_ticker not in wl:
                 save_watchlist(wl + [new_ticker])
             st.rerun()
-    if not wl:
-        st.info("הרשימה ריקה. הוסיפו סימול למעלה, או לחצו ⭐ על כל כרטיס מניה בדשבורד.")
-    else:
-        with st.spinner("טוען את רשימת המעקב…"):
-            watch_rows = scan_universe(wl)
-        found = {r["ticker"] for r in watch_rows}
-        for t in wl:
-            if t not in found:
-                st.warning(f"לא נמצאו נתונים עבור {t} — בדקו שהסימול נכון.")
-        for r in watch_rows:
-            stock_card(r, "watch", show_summary=True)
-            earnings = get_next_earnings(r["ticker"])
-            if earnings:
-                st.caption(f"📅 דוח קרוב של {r['ticker']}: {earnings}")
-    help_expander(["pe", "upside", "score"])
 
-# --- לשונית: ניתוח מניה מלא ---------------------------------------------------
-with tab_deep:
-    st.markdown("**ניתוח עומק למניה אחת: גרף, מדדים, אנליסטים, חדשות וסיכום פשוט.**")
+    if not wl:
+        empty_state("רשימת המעקב שלך ריקה",
+                    "הוסף סימול בשדה למעלה, לחץ על «הוסף למעקב שלי» בכל כרטיס מניה, "
+                    "או התחל מאחת הדוגמאות:")
+        ex_cols = st.columns(3)
+        for col, example in zip(ex_cols, ["NVDA", "AAPL", "MSFT"]):
+            with col:
+                if st.button(f"הוסף {example}", key=f"watch_example_{example}",
+                             use_container_width=True):
+                    save_watchlist([example])
+                    st.rerun()
+        return
+
+    with st.spinner("טוען את רשימת המעקב שלך…"):
+        watch_rows = scan_universe(wl)
+    found = {r["ticker"] for r in watch_rows}
+    for t in wl:
+        if t not in found:
+            st.warning(f"לא נמצאו נתונים עבור {t}. בדוק שהסימול כתוב נכון, "
+                       "או הסר אותו מהרשימה.")
+            if st.button(f"הסר את {t} מהרשימה", key=f"watch_remove_missing_{t}"):
+                save_watchlist([x for x in wl if x != t])
+                st.rerun()
+    for r in watch_rows:
+        stock_card(r, "watch", show_summary=True)
+        earnings = get_next_earnings(r["ticker"])
+        if earnings:
+            st.caption(f"הדוח הקרוב של {r['ticker']}: {earnings}")
+    help_expander(["pe", "upside", "score"], "watch")
+
+
+def render_deep_tab():
+    st.markdown('<p class="tab-intro">ניתוח עומק למניה אחת: גרף מקצועי, מדדים, '
+                'אנליסטים, חדשות וסיכום בשפה פשוטה. עובד גם בלי סריקה.</p>',
+                unsafe_allow_html=True)
     deep_options = sorted(set(SCAN_UNIVERSE + get_watchlist()
                               + [st.session_state.selected_deep_ticker]))
     d1, d2 = st.columns([3, 2])
     with d1:
         ticker = st.selectbox(
-            "בחרו מניה", deep_options,
+            "בחר מניה מהרשימה", deep_options,
             index=deep_options.index(st.session_state.selected_deep_ticker)
             if st.session_state.selected_deep_ticker in deep_options else 0,
             key="deep_ticker")
     with d2:
-        free_ticker = st.text_input("או הקלידו כל סימול אחר", key="deep_free").strip().upper()
+        free_ticker = st.text_input("או הקלד כל סימול אחר", key="deep_free",
+                                    placeholder="למשל: BRK-B, TEVA").strip().upper()
     if free_ticker:
         ticker = free_ticker
     st.session_state.selected_deep_ticker = ticker
@@ -1110,125 +1468,131 @@ with tab_deep:
     with st.spinner(f"טוען נתונים אמיתיים עבור {ticker}…"):
         row = build_stock_row(ticker)
     if not row or not row["price"]:
-        st.error(f"לא נמצאו נתונים עבור {ticker}. בדקו את הסימול ונסו שוב.")
+        empty_state(f"לא מצאתי נתונים עבור {ticker}",
+                    "בדוק שהסימול כתוב נכון (למשל NVDA, AAPL, BRK-B) ונסה שוב. "
+                    "אם הסימול נכון, ייתכן ש־Yahoo Finance לא זמין כרגע — רענן בעוד רגע.")
+        return
+
+    info, tech = row["info"], row["tech"]
+    st.markdown(f'<p class="section-title">{ltr(row["ticker"])} · {row["name"]}</p>',
+                unsafe_allow_html=True)
+    sector_line = " · ".join(x for x in [row.get("sector"), row.get("industry")] if x)
+    st.caption(f"{sector_line} · [צפה ב־Yahoo Finance]"
+               f"(https://finance.yahoo.com/quote/{ticker})")
+    st.info(f"**בשפה פשוטה:** {plain_summary(row)}")
+
+    kpis = [
+        ("מחיר", fmt_money(row["price"]),
+         f"{change_html(row['day_change'])} <span class='muted'>מהסגירה הקודמת</span>"),
+        ("שווי שוק", fmt_big(row["market_cap"]), ""),
+        ("ציון משוקלל", score_badge(row), ""),
+        ("יעד אנליסטים", fmt_money(row["target"]),
+         f"אפסייד {fmt_pct(row['upside'])}"),
+    ]
+    st.markdown(
+        '<div class="kpi-grid">' + "".join(
+            f'<div class="kpi-card"><div class="kpi-label">{a}</div>'
+            f'<div class="kpi-value">{b}</div><div class="kpi-sub">{c}</div></div>'
+            for a, b, c in kpis) + "</div>",
+        unsafe_allow_html=True)
+
+    if row["breakdown"]:
+        with st.expander("איך חושב הציון? שקיפות מלאה"):
+            for name, s, note in row["breakdown"]:
+                st.markdown(f"- **{name}: {ltr(str(s) + '/100')}** — {note}")
+            st.caption("הסולם: 75 ומעלה STRONG BUY · 60 ומעלה BUY · 45 ומעלה HOLD · "
+                       "30 ומעלה SELL · מתחת ל־30 STRONG SELL. " + DISCLAIMER)
+
+    g1, g2, g3 = st.columns(3)
+    with g1:
+        period_label = st.radio("טווח זמן", ["חודש", "3 חודשים", "חצי שנה", "שנה", "5 שנים"],
+                                index=3, horizontal=True, key="deep_period")
+    with g2:
+        chart_type = st.radio("סוג גרף", ["נרות", "קו"], horizontal=True, key="deep_type")
+    with g3:
+        show_ma = st.multiselect("ממוצעים נעים", [20, 50, 200], default=[20, 50, 200],
+                                 key="deep_ma", placeholder="בחר ממוצעים")
+    period_map = {"חודש": "1mo", "3 חודשים": "3mo", "חצי שנה": "6mo",
+                  "שנה": "1y", "5 שנים": "5y"}
+    chart_hist = get_history(ticker, period_map[period_label])
+    render_chart(chart_hist, ticker, chart_type, tuple(show_ma))
+
+    st.markdown('<p class="section-title">ניתוח טכני — מה הגרף אומר</p>',
+                unsafe_allow_html=True)
+    if tech:
+        st.markdown(f"**האות הטכני: {tech['label']}** "
+                    "(ציון " + ltr(f"{tech['score']:+d}") + " מתוך " + ltr("100") + ")")
+        for label, vote, detail in tech["votes"]:
+            icon = "▲" if vote > 0 else ("▼" if vote < 0 else "■")
+            cls = "pos" if vote > 0 else ("neg" if vote < 0 else "muted")
+            st.markdown(f'- <span class="{cls}">{icon}</span> **{label}** — {detail}',
+                        unsafe_allow_html=True)
+        st.caption(f"תמיכה (30 יום): {txt_money(tech['support'])} · "
+                   f"התנגדות: {txt_money(tech['resistance'])} · "
+                   f"RSI: {txt_num(tech['rsi'], 0)} · MACD: {txt_num(tech['macd'], 2)}")
     else:
-        info, tech = row["info"], row["tech"]
-        st.markdown(f"### {row['ticker']} · {row['name']}")
-        st.caption(f"{row.get('sector') or ''} · {row.get('industry') or ''} · "
-                   f"[צפה ב-Yahoo Finance](https://finance.yahoo.com/quote/{ticker})")
-        st.info(f"💬 **בשפה פשוטה:** {plain_summary(row)}")
+        empty_state("אין מספיק היסטוריה לניתוח טכני",
+                    "למניה זו אין מספיק ימי מסחר כדי לחשב אינדיקטורים אמינים.")
+    help_expander(["rsi", "macd"], "deep_tech")
 
-        kpis = [
-            ("מחיר", fmt_money(row["price"]), change_html(row["day_change"])),
-            ("שווי שוק", fmt_big(row["market_cap"]), ""),
-            ("ציון משוקלל", f"{row['score']}/100" if row["score"] is not None else MISSING,
-             row["label"]),
-            ("יעד אנליסטים", fmt_money(row["target"]),
-             f"אפסייד {fmt_pct(row['upside'])}"),
-        ]
-        st.markdown(
-            '<div class="kpi-grid">' + "".join(
-                f'<div class="kpi-card"><div class="kpi-label">{a}</div>'
-                f'<div class="kpi-value">{b}</div><div class="kpi-sub">{c}</div></div>'
-                for a, b, c in kpis) + "</div>",
-            unsafe_allow_html=True)
+    st.markdown('<p class="section-title">מדדי מפתח</p>', unsafe_allow_html=True)
+    low52 = safe_float(info.get("fiftyTwoWeekLow"))
+    high52 = safe_float(info.get("fiftyTwoWeekHigh"))
+    stats = [
+        ("מכפיל רווח P/E", fmt_num(row["pe"])),
+        ("Forward P/E", fmt_num(row["forward_pe"])),
+        ("PEG", fmt_num(safe_float(info.get("pegRatio")), 2)),
+        ("מחיר/מכירות P/S", fmt_num(safe_float(info.get("priceToSalesTrailing12Months")), 2)),
+        ("מחיר/הון P/B", fmt_num(safe_float(info.get("priceToBook")), 2)),
+        ("EPS — רווח למניה", fmt_money(row["eps"])),
+        ("צמיחת הכנסות", fmt_pct(row["revenue_growth"])),
+        ("שולי רווח", fmt_pct(row["profit_margin"])),
+        ("ROE", fmt_pct(row["roe"])),
+        ("תשואת דיבידנד", fmt_pct(row["dividend_yield"], 2)),
+        ("בטא", fmt_num(row["beta"], 2)),
+        ("טווח 52 שבועות", f"{fmt_money(low52)} – {fmt_money(high52)}"),
+        ("יעד אנליסטים (טווח)", f"{fmt_money(row['target_low'])} – {fmt_money(row['target_high'])}"),
+        ("מספר אנליסטים", fmt_num(row["num_analysts"], 0)),
+        ("דוח קרוב", ltr(get_next_earnings(ticker)) if get_next_earnings(ticker) else MISSING),
+        ("חוב/הון", fmt_num(safe_float(info.get("debtToEquity")), 1)),
+    ]
+    st.markdown(
+        '<div class="kpi-grid">' + "".join(
+            f'<div class="kpi-card"><div class="kpi-label">{a}</div>'
+            f'<div class="kpi-value" style="font-size:1rem">{b}</div></div>'
+            for a, b in stats) + "</div>",
+        unsafe_allow_html=True)
+    st.caption("נתון שמוצג כ־\"—\" לא זמין ב־Yahoo Finance עבור מניה זו. לא הומצא תחליף.")
+    help_expander(["pe", "forward_pe", "peg", "roe", "margin", "growth",
+                   "dividend", "beta", "upside"], "deep_stats")
 
-        if row["breakdown"]:
-            with st.expander("🧮 איך חושב הציון? (שקיפות מלאה)"):
-                for name, s, note in row["breakdown"]:
-                    st.markdown(f"- **{name}: {s}/100** — {note}")
-                st.caption("סולם: 75+ STRONG BUY · 60+ BUY · 45+ HOLD · 30+ SELL · מתחת STRONG SELL. "
-                           + DISCLAIMER)
+    st.markdown('<p class="section-title">חדשות אחרונות</p>', unsafe_allow_html=True)
+    news = get_news(ticker)
+    if news:
+        for n in news:
+            st.markdown(f"- [{n['title']}]({n['url']})"
+                        + (f" · {n['publisher']}" if n["publisher"] else ""))
+    else:
+        empty_state("אין כותרות חדשות כרגע",
+                    "Yahoo Finance לא החזיר חדשות למניה זו. נסה שוב מאוחר יותר.")
 
-        # בקרות גרף
-        g1, g2, g3 = st.columns(3)
-        with g1:
-            period_label = st.radio("טווח", ["חודש", "3 חודשים", "חצי שנה", "שנה", "5 שנים"],
-                                    index=3, horizontal=True, key="deep_period")
-        with g2:
-            chart_type = st.radio("סוג גרף", ["נרות", "קו"], horizontal=True, key="deep_type")
-        with g3:
-            show_ma = st.multiselect("ממוצעים נעים", [20, 50, 200], default=[20, 50, 200],
-                                     key="deep_ma")
-        period_map = {"חודש": "1mo", "3 חודשים": "3mo", "חצי שנה": "6mo",
-                      "שנה": "1y", "5 שנים": "5y"}
-        chart_hist = get_history(ticker, period_map[period_label])
-        # לאינדיקטורים צריך היסטוריה ארוכה גם כשהגרף קצר
-        render_chart(chart_hist, ticker, chart_type, tuple(show_ma))
+    st.markdown('<p class="section-title">דוח ניתוח AI</p>', unsafe_allow_html=True)
+    st.caption("הדוח נכתב על ידי Gemini ומבוסס רק על המספרים האמיתיים שלמעלה.")
+    angle = st.selectbox("זווית ניתוח",
+                         ["סקירה מקיפה", "סיכונים והזדמנויות",
+                          "השוואה למתחרים", "תחזית טכנית"],
+                         key="deep_ai_angle")
+    if st.button("הפק דוח AI", key="deep_ai_btn", use_container_width=True, type="primary"):
+        with st.spinner("מנתח את הנתונים האמיתיים…"):
+            st.session_state[f"ai_report_{ticker}"] = ai_report(ticker, row, angle)
+    report = st.session_state.get(f"ai_report_{ticker}")
+    if report:
+        st.markdown(report)
 
-        # ניתוח טכני שקוף
-        st.markdown("#### 📐 ניתוח טכני")
-        if tech:
-            st.markdown(f"**אות טכני: {tech['label']}** (ציון {tech['score']:+d} מתוך 100)")
-            for label, vote, detail in tech["votes"]:
-                icon = "🟢" if vote > 0 else ("🔴" if vote < 0 else "🟡")
-                st.markdown(f"- {icon} **{label}** — {detail}")
-            st.caption(f"תמיכה (30 יום): {fmt_money(tech['support'])} · "
-                       f"התנגדות: {fmt_money(tech['resistance'])} · "
-                       f"RSI: {fmt_num(tech['rsi'], 0)} · MACD: {fmt_num(tech['macd'], 2)}")
-        else:
-            st.info("אין מספיק היסטוריית מחיר לניתוח טכני אמין.")
-        help_expander(["rsi", "macd"])
 
-        # מדדי מפתח
-        st.markdown("#### 🔢 מדדי מפתח")
-        low52 = safe_float(info.get("fiftyTwoWeekLow"))
-        high52 = safe_float(info.get("fiftyTwoWeekHigh"))
-        stats = [
-            ("מכפיל רווח P/E", fmt_num(row["pe"])),
-            ("Forward P/E", fmt_num(row["forward_pe"])),
-            ("PEG", fmt_num(safe_float(info.get("pegRatio")), 2)),
-            ("מחיר/מכירות P/S", fmt_num(safe_float(info.get("priceToSalesTrailing12Months")), 2)),
-            ("מחיר/הון P/B", fmt_num(safe_float(info.get("priceToBook")), 2)),
-            ("EPS (רווח למניה)", fmt_money(row["eps"])),
-            ("צמיחת הכנסות", fmt_pct(row["revenue_growth"])),
-            ("שולי רווח", fmt_pct(row["profit_margin"])),
-            ("ROE", fmt_pct(row["roe"])),
-            ("תשואת דיבידנד", fmt_pct(row["dividend_yield"], 2)),
-            ("בטא", fmt_num(row["beta"], 2)),
-            ("טווח 52 שבועות", f"{fmt_money(low52)} – {fmt_money(high52)}"),
-            ("יעד אנליסטים (טווח)",
-             f"{fmt_money(row['target_low'])} – {fmt_money(row['target_high'])}"),
-            ("מספר אנליסטים", fmt_num(row["num_analysts"], 0)),
-            ("דוח קרוב", get_next_earnings(ticker) or MISSING),
-            ("חוב/הון", fmt_num(safe_float(info.get("debtToEquity")), 1)),
-        ]
-        st.markdown(
-            '<div class="kpi-grid">' + "".join(
-                f'<div class="kpi-card"><div class="kpi-label">{a}</div>'
-                f'<div class="kpi-value" style="font-size:.95rem">{b}</div></div>'
-                for a, b in stats) + "</div>",
-            unsafe_allow_html=True)
-        st.caption("נתון שמוצג כ-\"—\" לא זמין ב-Yahoo Finance עבור מניה זו — לא הומצא תחליף.")
-        help_expander(["pe", "forward_pe", "peg", "roe", "margin", "growth",
-                       "dividend", "beta", "upside"])
-
-        # חדשות
-        st.markdown("#### 📰 חדשות אחרונות")
-        news = get_news(ticker)
-        if news:
-            for n in news:
-                st.markdown(f"- [{n['title']}]({n['url']})"
-                            + (f" · {n['publisher']}" if n["publisher"] else ""))
-        else:
-            st.info("לא נמצאו כותרות חדשות כרגע עבור מניה זו.")
-
-        # דוח AI
-        st.markdown("#### 🤖 דוח ניתוח AI")
-        angle = st.selectbox("זווית ניתוח",
-                             ["סקירה מקיפה", "סיכונים והזדמנויות",
-                              "השוואה למתחרים", "תחזית טכנית"],
-                             key="ai_angle")
-        if st.button("הפק דוח AI", key="ai_btn", use_container_width=True):
-            with st.spinner("מנתח את הנתונים האמיתיים…"):
-                st.session_state[f"ai_report_{ticker}"] = ai_report(ticker, row, angle)
-        report = st.session_state.get(f"ai_report_{ticker}")
-        if report:
-            st.markdown(report)
-
-# --- לשונית: השוואה והיסטוריה -------------------------------------------------
-with tab_compare:
-    st.markdown("**השוואה בין שלוש מניות, ויומן ההתראות של מניות חמות.**")
+def render_compare_tab():
+    st.markdown('<p class="tab-intro">שלוש מניות זו מול זו — מי זולה יותר, '
+                'מי צומחת יותר, ומה הציון של כל אחת.</p>', unsafe_allow_html=True)
     pool = sorted(set(SCAN_UNIVERSE + get_watchlist()))
     defaults = ["AAPL", "MSFT", "NVDA"]
     chosen = []
@@ -1238,15 +1602,23 @@ with tab_compare:
             chosen.append(st.selectbox(
                 f"מניה {['א׳', 'ב׳', 'ג׳'][i]}", pool,
                 index=pool.index(defaults[i]) if defaults[i] in pool else 0,
-                key=f"cmp_{i}"))
-    if st.button("▶️ השווה", key="cmp_btn", use_container_width=True) \
-            or "cmp_rows" in st.session_state:
-        if st.session_state.get("cmp_tickers") != chosen:
+                key=f"compare_pick_{i}"))
+
+    if st.session_state.get("compare_tickers") != chosen:
+        empty_state("בחר שלוש מניות ולחץ על הכפתור",
+                    "אביא את הנתונים העדכניים של שלושתן ואציג אותם זה מול זה.")
+        if st.button("השווה את שלוש המניות", key="compare_run",
+                     use_container_width=True, type="primary"):
             with st.spinner("טוען נתונים אמיתיים…"):
-                st.session_state.cmp_rows = scan_universe(chosen)
-                st.session_state.cmp_tickers = chosen
-        cmp_rows = st.session_state.cmp_rows
-        if cmp_rows:
+                st.session_state.compare_rows = scan_universe(chosen)
+                st.session_state.compare_tickers = chosen
+            st.rerun()
+    else:
+        cmp_rows = st.session_state.get("compare_rows") or []
+        if not cmp_rows:
+            empty_state("לא הצלחתי לטעון את המניות",
+                        "Yahoo Finance לא ענה כרגע. שנה בחירה או רענן ונסה שוב.")
+        else:
             table = rows_to_table(cmp_rows, [
                 ("ticker", "סימול", lambda r: r["ticker"]),
                 ("price", "מחיר", lambda r: txt_money(r["price"])),
@@ -1262,10 +1634,13 @@ with tab_compare:
             ])
             st.dataframe(table, use_container_width=True, hide_index=True)
             for r in cmp_rows:
-                st.info(f"💬 **{r['ticker']} בשפה פשוטה:** {plain_summary(r)}")
-    help_expander(["pe", "roe", "growth", "upside", "rsi"])
+                st.info(f"**{r['ticker']} בשפה פשוטה:** {plain_summary(r)}")
+    help_expander(["pe", "roe", "growth", "upside", "rsi"], "compare")
 
-    st.markdown("#### 📜 יומן התראות 'מניה חמה'")
+    st.markdown('<p class="section-title">יומן התראות «מניה חמה»</p>',
+                unsafe_allow_html=True)
+    st.caption("כל מניה חמה שהופיעה בסריקה נרשמת כאן, כדי שתוכל לראות "
+               "מה קרה למחיר שלה מאז.")
     log = load_json(HOT_HISTORY_FILE, [])
     if isinstance(log, list) and log:
         hist_rows = []
@@ -1285,13 +1660,42 @@ with tab_compare:
                 "הנחת P/E": txt_pct(item.get("pe_discount")),
             })
         st.dataframe(pd.DataFrame(hist_rows), use_container_width=True, hide_index=True)
-        st.caption("היומן נשמר בקובץ מקומי; ב-Streamlit Cloud הוא עלול להתאפס "
+        st.caption("היומן נשמר בקובץ מקומי; ב־Streamlit Cloud הוא עלול להתאפס "
                    "כשהאפליקציה מופעלת מחדש.")
     else:
-        st.info("עדיין אין התראות ביומן. הריצו את סריקת ההמלצות החמות כדי להתחיל לתעד.")
+        empty_state("היומן עדיין ריק",
+                    "הרץ את סריקת ההמלצות החמות בלשונית הראשונה, "
+                    "וכל מניה חמה שתימצא תירשם כאן אוטומטית.")
 
-st.markdown(f'<div class="disclaimer">{DISCLAIMER}<br>'
-            "מקור הנתונים: Yahoo Finance דרך yfinance. מחירים עלולים להיות מעוכבים עד 15 דקות. "
-            "ציון משוקלל: תמחור 40% · איכות פיננסית 35% · מומנטום טכני 25% "
-            "(רכיב חסר מושמט והמשקלות מנורמלות).</div>",
-            unsafe_allow_html=True)
+
+# ---------------------------------------------------------------------------
+# 12. הרצת הלשוניות — כל אחת מבודדת, תקלה אחת לא מפילה את השאר
+# ---------------------------------------------------------------------------
+TAB_RENDERERS = [
+    (tab_hot, render_hot_tab, "המלצות חמות"),
+    (tab_screen, render_screen_tab, "סקרינר"),
+    (tab_mega, render_mega_tab, "10 הגדולות"),
+    (tab_watch, render_watch_tab, "במעקב שלי"),
+    (tab_deep, render_deep_tab, "ניתוח מניה"),
+    (tab_compare, render_compare_tab, "השוואה והיסטוריה"),
+]
+
+for _tab, _render, _name in TAB_RENDERERS:
+    with _tab:
+        try:
+            _render()
+        except Exception:
+            empty_state(
+                f"משהו השתבש בלשונית «{_name}»",
+                "זו תקלה זמנית, כנראה בגלל עומס על מקור הנתונים. "
+                "רענן את הדף ונסה שוב — שאר הלשוניות עובדות כרגיל.")
+
+last_scan_txt = (f"סריקה אחרונה: {ltr(st.session_state.last_scan_at)} שעון ישראל · "
+                 if st.session_state.last_scan_at else "")
+st.markdown(
+    f'<div class="disclaimer">{DISCLAIMER}<br>'
+    f"{last_scan_txt}מקור הנתונים: Yahoo Finance דרך yfinance. "
+    "מחירים עלולים להיות מעוכבים עד 15 דקות, ומחירי מדדים כשהשוק סגור הם מחירי סגירה אחרונים. "
+    "ציון משוקלל: תמחור 40% · איכות פיננסית 35% · מומנטום טכני 25% "
+    "(רכיב חסר מושמט והמשקלות מנורמלות). גרסה 9.</div>",
+    unsafe_allow_html=True)
