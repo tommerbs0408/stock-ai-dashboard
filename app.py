@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-קיימא השקעות וניתוחים — גרסה 10
+קיימא השקעות וניתוחים — גרסה 11
 ================================
 דשבורד מניות בעברית (RTL), כהה וידידותי, בסגנון Investing.com / TradingView.
 
 עקרון מנחה: **אין נתונים מומצאים**. כל מספר מגיע מ-Yahoo Finance (yfinance)
 או מחושב באופן שקוף מהיסטוריית מחירים אמיתית. נתון חסר מוצג כ-"—".
 
-מה חדש בגרסה 10:
-- טעינה אוטומטית של הסריקה היומית מ-data/screener_latest.json/.csv
-  (יחסית לקובץ app.py), עם תאריך ושעת עדכון. הרצה ידנית נשארת כאפשרות.
-- פתיחה קצרה: כותרת קטנה, שורת סטטוס אחת, חיפוש בולט, מדדים מיד.
-- לשוניות קבועות למעלה (sticky), קריאות, נגללות אופקית בטלפון.
-- כרטיסי מניות נקיים עם הסבר קצר לציון; מיון/סינון בסקרינר ובסריקה היומית.
+מה חדש בגרסה 11:
+- ניווט ראשי משלנו בראש הדף (segmented control + session_state) במקום
+  st.tabs: קריא בניגודיות גבוהה, בלי חיתוך בקצוות בטלפון, ניסיון sticky.
+- תיקון HTML גולמי גלוי בשורת הציון הטכני ובפירוק הציון בניתוח מניה.
+- שורת סטטוס קצרה שנכנסת בשורה אחת בטלפון.
+(גרסה 10: סריקה יומית אוטומטית, פתיחה קצרה, כרטיסים נקיים, מיון/סינון.)
 
 הרצה מקומית:  streamlit run app.py
 מפתח Gemini (אופציונלי): st.secrets["GEMINI_API_KEY"] או משתנה סביבה.
@@ -92,7 +92,8 @@ st.markdown(
     }
     .topbar-title .brand { color: var(--accent); }
     .status-line { font-size: .86rem; color: var(--muted); margin: 2px 0 0;
-        text-align: right; line-height: 1.5; }
+        text-align: right; line-height: 1.5; white-space: nowrap;
+        overflow: hidden; text-overflow: ellipsis; }
     .status-line .dot { display:inline-block; width:8px; height:8px;
         border-radius:50%; margin-left:6px; vertical-align: middle; }
     .score-why { font-size: .86rem; color: var(--muted); margin-top: 6px;
@@ -250,31 +251,62 @@ st.markdown(
     /* רדיו וצ'קבוקס */
     .stRadio div[role="radiogroup"] label, .stCheckbox label { color: var(--text) !important; }
 
-    /* ---------- לשוניות ---------- */
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 6px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
-        -webkit-overflow-scrolling: touch; scrollbar-width: thin;
-        border-bottom: 2px solid var(--border); padding: 6px 2px 0;
-        position: sticky; top: 3.1rem; z-index: 999;
+    /* ---------- ניווט ראשי (שלנו, לא st.tabs) ---------- */
+    .st-key-main_nav_wrap {
+        position: sticky; top: 3.0rem; z-index: 999;
         background: var(--bg) !important;
+        padding: 8px 0 10px; margin: 4px 0 6px;
+        border-bottom: 2px solid var(--border);
     }
-    .stTabs [data-baseweb="tab"] {
+    /* segmented control: גלילה אופקית נוחה, בלי חיתוך של הראשון/האחרון */
+    .st-key-main_nav_wrap [data-testid="stButtonGroup"] {
+        overflow-x: auto; overflow-y: hidden;
+        -webkit-overflow-scrolling: touch; scrollbar-width: thin;
+        padding: 2px;
+    }
+    .st-key-main_nav_wrap [data-testid="stButtonGroup"] > div {
+        flex-wrap: nowrap !important; width: max-content; min-width: 100%;
+        gap: 6px !important; background: transparent !important;
+    }
+    .st-key-main_nav_wrap [data-testid="stButtonGroup"] button {
         background: var(--surface2) !important; color: #F1F5F9 !important;
-        border: 1px solid #3B4F7A; border-bottom: none;
-        border-radius: 12px 12px 0 0; padding: 12px 18px;
-        font-size: 1rem; font-weight: 700; white-space: nowrap;
-        flex: 0 0 auto;
-        font-family: 'Heebo', sans-serif !important; min-height: 48px;
+        border: 1px solid #3B4F7A !important; border-radius: 999px !important;
+        padding: 10px 16px !important; font-size: .98rem !important;
+        font-weight: 700 !important; white-space: nowrap !important;
+        flex: 0 0 auto !important; min-height: 46px;
+        font-family: 'Heebo', sans-serif !important;
     }
-    .stTabs [data-baseweb="tab"] p { color: inherit !important;
-        font-size: 1rem !important; font-weight: 700 !important; }
-    .stTabs [data-baseweb="tab"]:hover { color: #fff !important; background: var(--surface2) !important; }
-    .stTabs [aria-selected="true"] {
-        color: #fff !important; background: var(--accent-dark) !important;
+    .st-key-main_nav_wrap [data-testid="stButtonGroup"] button p {
+        color: inherit !important; font-size: .98rem !important; font-weight: 700 !important;
+    }
+    .st-key-main_nav_wrap [data-testid="stButtonGroup"] button:hover {
+        background: #1E2E52 !important; color: #fff !important;
         border-color: var(--accent) !important;
     }
-    .stTabs [data-baseweb="tab-highlight"] { background: var(--accent) !important; }
-    .stTabs [data-baseweb="tab-panel"] { padding-top: 14px; }
+    .st-key-main_nav_wrap [data-testid="stButtonGroup"] button[data-testid="stBaseButton-segmented_controlActive"],
+    .st-key-main_nav_wrap [data-testid="stButtonGroup"] button[aria-checked="true"],
+    .st-key-main_nav_wrap [data-testid="stButtonGroup"] button[aria-pressed="true"] {
+        background: var(--accent-dark) !important; color: #FFFFFF !important;
+        border-color: var(--accent) !important;
+        box-shadow: 0 0 0 2px rgba(56,189,248,.45);
+    }
+    .st-key-main_nav_wrap [data-testid="stButtonGroup"] button:focus-visible {
+        outline: 2px solid var(--accent) !important; outline-offset: 2px;
+    }
+    /* נפילה לרדיו אופקי אם אין segmented control בגרסת Streamlit */
+    .st-key-main_nav_wrap .stRadio div[role="radiogroup"] {
+        flex-wrap: wrap; gap: 6px;
+    }
+    .st-key-main_nav_wrap .stRadio div[role="radiogroup"] label {
+        background: var(--surface2) !important; color: #F1F5F9 !important;
+        border: 1px solid #3B4F7A; border-radius: 999px;
+        padding: 9px 15px; font-weight: 700; min-height: 44px;
+        display: inline-flex; align-items: center;
+    }
+    .st-key-main_nav_wrap .stRadio div[role="radiogroup"] label:has(input:checked) {
+        background: var(--accent-dark) !important; color: #fff !important;
+        border-color: var(--accent);
+    }
 
     /* ---------- אקספנדר, התראות, טבלאות, התקדמות ---------- */
     [data-testid="stExpander"] {
@@ -310,12 +342,14 @@ st.markdown(
     @media (max-width: 640px) {
         .block-container { padding: 3.1rem 0.7rem 2.4rem !important; }
         .topbar-title { font-size: 1.18rem; }
-        .status-line { font-size: .8rem; }
-        .stTabs [data-baseweb="tab-list"] { top: 2.9rem; }
+        .status-line { font-size: .78rem; }
+        .st-key-main_nav_wrap { top: 2.85rem; }
+        .st-key-main_nav_wrap [data-testid="stButtonGroup"] button {
+            padding: 9px 13px !important; font-size: .92rem !important; }
+        .st-key-main_nav_wrap [data-testid="stButtonGroup"] button p {
+            font-size: .92rem !important; }
         .kpi-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
         .kpi-value { font-size: 1.05rem; }
-        .stTabs [data-baseweb="tab"] { padding: 10px 14px; font-size: .93rem; }
-        .scroll-hint { display: block; }
         .metrics { line-height: 1.95; font-size: .9rem; }
         .price-block { text-align: right; }
     }
@@ -1296,12 +1330,11 @@ status_code, status_text, market_open = market_status()
 status_chip_cls = "open" if market_open else "closed"
 status_dot = "dot-green" if market_open else "dot-amber"
 
+status_short = "שוק פתוח" if market_open else "שוק סגור"
 st.markdown(
     f"""<div class="topbar">
         <p class="topbar-title"><span class="brand">קיימא</span> השקעות וניתוחים</p>
-        <p class="status-line"><span class="dot {status_dot}"></span>{status_text}
-        · עודכן {ltr(now_il.strftime('%d/%m/%Y %H:%M'))} שעון ישראל
-        · {ltr('Yahoo Finance')}, ייתכן עיכוב עד {ltr('15')} דקות</p>
+        <p class="status-line" title="{status_text} · עודכן שעון ישראל · מקור: Yahoo Finance, ייתכן עיכוב עד 15 דקות"><span class="dot {status_dot}"></span>{status_short} · {ltr(now_il.strftime('%d/%m %H:%M'))} · {ltr('Yahoo')} · עיכוב עד {ltr('15')} דק׳</p>
     </div>""",
     unsafe_allow_html=True,
 )
@@ -1351,8 +1384,10 @@ with btn_col:
         st.session_state.goto_deep = True
 
 if st.session_state.pop("goto_deep", False):
+    # מעבר מדור לפני יצירת וידג'ט הניווט — כך מותר לעדכן את מצבו
+    st.session_state.main_nav = "ניתוח מניה"
     st.info(f"הניתוח המלא של **{st.session_state.selected_deep_ticker}** "
-            "מחכה לך בלשונית «ניתוח מניה» למטה.")
+            "מוצג למטה במדור «ניתוח מניה».")
 
 try:
     render_market_strip()
@@ -1360,12 +1395,25 @@ except Exception:
     empty_state("מדדי השוק לא נטענו כרגע", "רענן את הדף בעוד רגע — שאר הדשבורד עובד כרגיל.")
 
 
-st.markdown('<div class="scroll-hint">אפשר לגלול את שורת הלשוניות הצידה כדי לראות את כולן.</div>',
-            unsafe_allow_html=True)
-tab_daily, tab_hot, tab_screen, tab_mega, tab_watch, tab_deep, tab_compare = st.tabs([
+# ניווט ראשי משלנו במקום st.tabs: קריא, בלי חיתוך, עם מצב בסשן.
+NAV_SECTIONS = [
     "הסריקה היומית", "המלצות חמות", "סקרינר", "10 הגדולות",
     "במעקב שלי", "ניתוח מניה", "השוואה והיסטוריה",
-])
+]
+if st.session_state.get("main_nav") not in NAV_SECTIONS:
+    st.session_state.main_nav = NAV_SECTIONS[0]
+
+with st.container(key="main_nav_wrap"):
+    if hasattr(st, "segmented_control"):
+        active_section = st.segmented_control(
+            "ניווט ראשי", NAV_SECTIONS, key="main_nav",
+            label_visibility="collapsed")
+    else:  # גרסת Streamlit ישנה בלי segmented control
+        active_section = st.radio(
+            "ניווט ראשי", NAV_SECTIONS, key="main_nav",
+            horizontal=True, label_visibility="collapsed")
+if active_section not in NAV_SECTIONS:  # ביטול בחירה בלחיצה חוזרת
+    active_section = st.session_state.main_nav = NAV_SECTIONS[0]
 
 
 def ensure_scan(key_suffix):
@@ -1378,7 +1426,7 @@ def ensure_scan(key_suffix):
     daily = load_daily_screener()
     if daily:
         empty_state(
-            "הסריקה היומית כבר טעונה בלשונית הראשונה",
+            "הסריקה היומית כבר טעונה במדור הראשון",
             "כאן אפשר להריץ בנוסף סריקה ידנית מלאה עם נתונים חיים ופונדמנטליים "
             "(מכפיל, אפסייד, שווי שוק). לוקח כחצי דקה בפעם הראשונה.")
     else:
@@ -1499,7 +1547,7 @@ def render_daily_tab():
                        "daily_screener.csv", "text/csv", key="daily_csv")
     with st.expander("רוצה נתונים חיים ופונדמנטליים עכשיו?"):
         st.caption("הסריקה הידנית מביאה מכפיל, אפסייד ושווי שוק עדכניים "
-                   "ללשוניות «המלצות חמות» ו«סקרינר».")
+                   "למדורים «המלצות חמות» ו«סקרינר».")
         run_manual_scan("daily_opt")
 
 
@@ -1522,7 +1570,7 @@ def render_hot_tab():
     if not hot:
         empty_state("היום אין מניות חמות",
                     "אף מניה לא עומדת בכל הקריטריונים — הסינון מחמיר בכוונה. "
-                    "נסה את הסקרינר בלשונית הבאה, שם אתה קובע את הכללים.")
+                    "נסה את הסקרינר במדור הבא, שם אתה קובע את הכללים.")
     else:
         record_hot_history(hot)
         for r in hot:
@@ -1746,7 +1794,8 @@ def render_deep_tab():
     if row["breakdown"]:
         with st.expander("איך חושב הציון? שקיפות מלאה"):
             for name, s, note in row["breakdown"]:
-                st.markdown(f"- **{name}: {ltr(str(s) + '/100')}** — {note}")
+                st.markdown(f"- **{name}: {ltr(str(s) + '/100')}** — {note}",
+                            unsafe_allow_html=True)
             st.caption("הסולם: 75 ומעלה STRONG BUY · 60 ומעלה BUY · 45 ומעלה HOLD · "
                        "30 ומעלה SELL · מתחת ל־30 STRONG SELL. " + DISCLAIMER)
 
@@ -1767,8 +1816,10 @@ def render_deep_tab():
     st.markdown('<p class="section-title">ניתוח טכני — מה הגרף אומר</p>',
                 unsafe_allow_html=True)
     if tech:
+        tech_score_txt = f"{tech['score']:+d}"
         st.markdown(f"**האות הטכני: {tech['label']}** "
-                    "(ציון " + ltr(f"{tech['score']:+d}") + " מתוך " + ltr("100") + ")")
+                    f"(ציון {ltr(tech_score_txt)} מתוך 100)",
+                    unsafe_allow_html=True)
         for label, vote, detail in tech["votes"]:
             icon = "▲" if vote > 0 else ("▼" if vote < 0 else "■")
             cls = "pos" if vote > 0 else ("neg" if vote < 0 else "muted")
@@ -1911,32 +1962,30 @@ def render_compare_tab():
                    "כשהאפליקציה מופעלת מחדש.")
     else:
         empty_state("היומן עדיין ריק",
-                    "הרץ את סריקת ההמלצות החמות בלשונית הראשונה, "
+                    "הרץ את סריקת ההמלצות החמות במדור «המלצות חמות», "
                     "וכל מניה חמה שתימצא תירשם כאן אוטומטית.")
 
 
 # ---------------------------------------------------------------------------
-# 12. הרצת הלשוניות — כל אחת מבודדת, תקלה אחת לא מפילה את השאר
+# 12. הרצת המדור הפעיל — מבודד, תקלה בו לא מפילה את השאר
 # ---------------------------------------------------------------------------
-TAB_RENDERERS = [
-    (tab_daily, render_daily_tab, "הסריקה היומית"),
-    (tab_hot, render_hot_tab, "המלצות חמות"),
-    (tab_screen, render_screen_tab, "סקרינר"),
-    (tab_mega, render_mega_tab, "10 הגדולות"),
-    (tab_watch, render_watch_tab, "במעקב שלי"),
-    (tab_deep, render_deep_tab, "ניתוח מניה"),
-    (tab_compare, render_compare_tab, "השוואה והיסטוריה"),
-]
+SECTION_RENDERERS = {
+    "הסריקה היומית": render_daily_tab,
+    "המלצות חמות": render_hot_tab,
+    "סקרינר": render_screen_tab,
+    "10 הגדולות": render_mega_tab,
+    "במעקב שלי": render_watch_tab,
+    "ניתוח מניה": render_deep_tab,
+    "השוואה והיסטוריה": render_compare_tab,
+}
 
-for _tab, _render, _name in TAB_RENDERERS:
-    with _tab:
-        try:
-            _render()
-        except Exception:
-            empty_state(
-                f"משהו השתבש בלשונית «{_name}»",
-                "זו תקלה זמנית, כנראה בגלל עומס על מקור הנתונים. "
-                "רענן את הדף ונסה שוב — שאר הלשוניות עובדות כרגיל.")
+try:
+    SECTION_RENDERERS[active_section]()
+except Exception:
+    empty_state(
+        f"משהו השתבש במדור «{active_section}»",
+        "זו תקלה זמנית, כנראה בגלל עומס על מקור הנתונים. "
+        "רענן את הדף ונסה שוב — שאר המדורים עובדים כרגיל.")
 
 last_scan_txt = (f"סריקה אחרונה: {ltr(st.session_state.last_scan_at)} שעון ישראל · "
                  if st.session_state.last_scan_at else "")
@@ -1945,5 +1994,5 @@ st.markdown(
     f"{last_scan_txt}מקור הנתונים: Yahoo Finance דרך yfinance. "
     "מחירים עלולים להיות מעוכבים עד 15 דקות, ומחירי מדדים כשהשוק סגור הם מחירי סגירה אחרונים. "
     "ציון משוקלל: תמחור 40% · איכות פיננסית 35% · מומנטום טכני 25% "
-    "(רכיב חסר מושמט והמשקלות מנורמלות). גרסה 10.</div>",
+    "(רכיב חסר מושמט והמשקלות מנורמלות). גרסה 11.</div>",
     unsafe_allow_html=True)
