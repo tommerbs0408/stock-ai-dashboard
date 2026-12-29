@@ -1,0 +1,54 @@
+name: Daily S&P 500 & Nasdaq 100 AI Screener
+
+on:
+  schedule:
+    # Weekdays 21:30 UTC — after the US close, before midnight Israel time
+    - cron: "30 21 * * 1-5"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-screener
+  cancel-in-progress: false
+
+jobs:
+  run-screener:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies (pinned, minimal)
+        run: |
+          python -m pip install --upgrade pip
+          pip install "yfinance>=0.2.40,<0.3" "pandas>=2.0,<3" "numpy>=1.26,<3"
+
+      - name: Run screener
+        run: python screener.py
+
+      - name: Commit results if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/screener_latest.csv data/screener_latest.json
+          if git diff --cached --quiet; then
+            echo "No change in results; nothing to commit."
+          else
+            git commit -m "Daily screener results $(date -u +%F)"
+            git push
+          fi
+
+      - name: Upload results artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screener-results
+          path: data/
+          if-no-files-found: ignore
