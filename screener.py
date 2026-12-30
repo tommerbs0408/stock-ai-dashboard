@@ -89,6 +89,7 @@ def score_row(close: pd.Series, volume: pd.Series) -> dict | None:
         score -= 5  # overheated
     return {
         "price": round(price, 2),
+        "day_change_pct": round(ret(1) * 100, 2),
         "ret_1m_pct": round(ret(21) * 100, 2),
         "ret_3m_pct": round(ret(63) * 100, 2),
         "ret_6m_pct": round(ret(126) * 100, 2),
